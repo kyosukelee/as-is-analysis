@@ -1,0 +1,130 @@
+# 業務棚卸し(第1段階)
+
+顧客と一緒に業務を棚卸しし、自動化の候補を選ぶためのツールです。第1段階では、次の機能が動きます。
+
+- メールに届くコードでのログイン(パスワードなし・招待制)
+- 会社ごとのデータ分離(Lambda の処理と IAM の権限の両方で守る)
+- 担当者のスマホ画面:わたしの業務、業務の追加・編集(タップ中心の入力)
+- コンサル・責任者の画面:業務一覧(全部門)、メンバーの招待、部門、設定(時給・区分のしきい値)
+
+第2段階以降(AI抽出、優先順位マトリクス、効果試算、提案書、公開デモ)は、この土台の上に足していきます。
+
+## 構成
+
+| 役割 | サービス | フォルダ |
+| --- | --- | --- |
+| 画面 | React(Vite)→ S3 + CloudFront | `frontend/` |
+| API | API Gateway(HTTP API)+ Lambda(Python 3.12) | `backend/` |
+| データベース | DynamoDB(プロビジョンド方式、テーブル15 + GSI1 10) | `backend/app/repository.py` |
+| ログイン | Cognito(Essentials、メールのコード)+ SES | `frontend/src/lib/auth.ts` |
+| 構築 | CDK(TypeScript) | `infra/` |
+
+画面と API は同じ URL で配信します(CloudFront の `/api/*` を API Gateway に転送)。リージョンは東京(ap-northeast-1)です。
+
+## 必要なもの
+
+- Node.js 22(LTS)
+- AWS CLI v2(`aws configure` などで、管理者権限のある認証情報を設定済みであること)
+- (テストを動かす場合のみ)Python 3.12 以降
+
+以下のコマンドはすべて PowerShell で実行します。`you@example.com` は、ご自身のメールアドレスに置き換えてください。
+
+## はじめてのデプロイ
+
+### 1. Zip を展開する
+
+```powershell
+Expand-Archive .\gyomu-tanaoroshi.zip -DestinationPath C:\dev
+cd C:\dev\gyomu-tanaoroshi
+```
+
+### 2. 送信元のメールアドレスを SES で確認する
+
+ログイン用のコードは、このアドレスから送られます。実行すると確認メールが届くので、本文のリンクを押してください。
+
+```powershell
+aws sesv2 create-email-identity --email-identity you@example.com --region ap-northeast-1
+```
+
+SES は最初「サンドボックス」状態で、**確認済みのアドレスにしかメールを送れません**。テストで招待する人のアドレスも、同じコマンドで確認しておいてください。実際の顧客に使ってもらう前に、AWS コンソールの SES →「アカウントダッシュボード」から本番アクセスを申請します。
+
+### 3. 画面をビルドする
+
+```powershell
+cd frontend
+npm ci
+npm run build
+cd ..
+```
+
+### 4. AWS に構築する
+
+```powershell
+cd infra
+npm ci
+$acct = aws sts get-caller-identity --query Account --output text
+npx cdk bootstrap "aws://$acct/ap-northeast-1"
+npx cdk deploy -c senderEmail=you@example.com -c budgetEmail=you@example.com -c budgetUsd=7
+cd ..
+```
+
+- `cdk bootstrap` は、このアカウントとリージョンで初めて CDK を使うときだけ必要です。
+- `budgetUsd` は月の予算(米ドル)です。7ドルで約1,000円です。実績が80%、予測が100%を超えると `budgetEmail` にメールが届きます。
+- 終わると `AppUrl`(画面の URL)と `UserPoolId` が表示されます。
+
+### 5. 自分をコンサルタントとして登録する
+
+```powershell
+$pool = aws cloudformation describe-stacks --stack-name GyomuTanaoroshi --region ap-northeast-1 --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text
+aws cognito-idp admin-create-user --user-pool-id $pool --username you@example.com --user-attributes Name=email,Value=you@example.com Name=email_verified,Value=true --message-action SUPPRESS --region ap-northeast-1
+aws cognito-idp admin-set-user-password --user-pool-id $pool --username you@example.com --password ("Gt-" + [guid]::NewGuid().ToString() + "-Aa1!") --permanent --region ap-northeast-1
+aws cognito-idp admin-add-user-to-group --user-pool-id $pool --username you@example.com --group-name consultants --region ap-northeast-1
+```
+
+パスワードはランダムな値を設定するだけで、使いません(ログインはメールのコードで行います)。
+
+### 6. ログインする
+
+`AppUrl` をブラウザで開き、メールアドレスを入力してください。届いたコードを入れるとログインできます。
+
+1. 「顧客企業を追加」で会社を作る(部門は自動で作られます)
+2. 「メンバー」で責任者・担当者を招待する(表示された URL を本人に伝える)
+3. 担当者はスマホでログインし、「業務を追加」から自分の業務を入力する
+
+## 更新するとき
+
+```powershell
+cd frontend; npm run build; cd ..
+cd infra; npx cdk deploy -c senderEmail=you@example.com -c budgetEmail=you@example.com -c budgetUsd=7; cd ..
+```
+
+## テスト(任意)
+
+```powershell
+cd backend
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+AWS は moto でモックするので、実際の AWS には接続しません。
+
+## 費用について
+
+- Lambda・DynamoDB(合計25以内)・Cognito(月1万人まで)・CloudFront は、常時無料の範囲で使う設計です。
+- 課金されるのは主に SES のメール送信、S3、API Gateway で、どれも使った分だけです。
+- DynamoDB の容量を増やすときは、テーブルと GSI1 の合計を読み書きとも25以内に保ってください。25を超えた分から課金されます。
+
+## 削除するとき
+
+`npx cdk destroy` を実行しても、データを守るため DynamoDB のテーブルと Cognito のユーザープールは残ります(削除保護あり)。完全に消す場合は、AWS コンソールで削除保護を外してから削除してください。
+
+## 主なファイル
+
+```
+backend/app/handler.py      API の入口(ルーティング)
+backend/app/services.py     処理本体と役割ごとの権限
+backend/app/repository.py   データの読み書き(リポジトリ層)
+backend/app/tenancy.py      会社ごとに絞った DynamoDB 接続(STS + LeadingKeys)
+infra/lib/gyomu-stack.ts    AWS の構成一式
+frontend/src/screens/       画面
+```

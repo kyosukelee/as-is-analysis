@@ -1,0 +1,318 @@
+"""API の処理本体。権限の判定はここで行う。
+
+役割:
+  consultant … 所属を持つ顧客企業のすべてを扱う。顧客企業の作成もできる(Cognito の consultants グループ)
+  owner      … 自社のすべてを扱う。担当者を招待できる
+  staff      … 自分が担当者の業務だけを扱う(同じ部門の他の人の業務も見えない)
+"""
+import uuid
+from datetime import datetime, timezone
+
+from . import identity, validation as v
+from .auth import CurrentUser
+from .config import Settings
+from .errors import BadRequest, Conflict, Forbidden, NotFound
+from .repository import MembershipLookup, OrgRepository
+from .tenancy import lookup_table, tenant_table
+
+MANAGERS = ("consultant", "owner")
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+class OrgContext:
+    """1つの顧客企業の中での、ログイン中の利用者の立場。"""
+
+    def __init__(self, repo: OrgRepository, user: CurrentUser, member: dict):
+        self.repo = repo
+        self.user = user
+        self.member = member
+
+    @property
+    def role(self) -> str:
+        return self.member["role"]
+
+    @property
+    def is_manager(self) -> bool:
+        return self.role in MANAGERS
+
+    def require(self, *roles: str) -> None:
+        if self.role not in roles:
+            raise Forbidden()
+
+
+def org_context(settings: Settings, user: CurrentUser, org_id: str) -> OrgContext:
+    repo = OrgRepository(tenant_table(settings, org_id), org_id)
+    member = repo.get_member(user.user_id)
+    if not member:
+        # 他社の企業IDを指定された場合も、存在を明かさないため 404 にする
+        raise NotFound("顧客企業が見つかりません。")
+    return OrgContext(repo, user, member)
+
+
+# 利用者 -------------------------------------------------------------------
+def me(settings: Settings, user: CurrentUser) -> dict:
+    memberships = MembershipLookup(lookup_table(settings)).list_for_user(user.user_id)
+    return {
+        "user": {"id": user.user_id, "email": user.email, "isConsultant": user.is_consultant},
+        "memberships": sorted(memberships, key=lambda m: m["orgName"]),
+    }
+
+
+# 顧客企業 -----------------------------------------------------------------
+def _org_view(org: dict, ctx_role: str | None = None) -> dict:
+    view = {
+        "id": org["id"],
+        "name": org["name"],
+        "hourlyRate": org.get("hourly_rate", 2000),
+        "thresholdHours": org.get("threshold_hours", 4),
+        "thresholdDifficulty": org.get("threshold_difficulty", 2.5),
+        "createdAt": org.get("created_at"),
+    }
+    if ctx_role:
+        view["myRole"] = ctx_role
+    return view
+
+
+def create_org(settings: Settings, user: CurrentUser, body: dict) -> dict:
+    if not user.is_consultant:
+        raise Forbidden("顧客企業を作成できるのはコンサルタントだけです。")
+    name = v.text(body, "name")
+    org_id = _new_id()
+    repo = OrgRepository(tenant_table(settings, org_id), org_id)
+    org = {
+        "id": org_id,
+        "name": name,
+        "hourly_rate": 2000,
+        "threshold_hours": 4,
+        "threshold_difficulty": 2.5,
+        "created_at": _now(),
+        "created_by": user.user_id,
+    }
+    repo.put_org(org)
+    repo.put_member(
+        {
+            "user_id": user.user_id,
+            "email": user.email,
+            "name": v.text(body, "consultantName", required=False) or user.email,
+            "role": "consultant",
+            "department_id": None,
+            "joined_at": _now(),
+        },
+        org_name=name,
+    )
+    for i, dept_name in enumerate(v.DEFAULT_DEPARTMENTS):
+        repo.put_department({"id": _new_id(), "name": dept_name, "sort_order": i})
+    return _org_view(org, "consultant")
+
+
+def get_org(ctx: OrgContext) -> dict:
+    org = ctx.repo.get_org()
+    if not org:
+        raise NotFound("顧客企業が見つかりません。")
+    return _org_view(org, ctx.role)
+
+
+def update_org(ctx: OrgContext, body: dict) -> dict:
+    ctx.require("consultant")
+    changes = {}
+    if "name" in body:
+        changes["name"] = v.text(body, "name")
+    if "hourlyRate" in body:
+        changes["hourly_rate"] = v.number(body, "hourlyRate", lo=0, hi=100000, integer=True)
+    if "thresholdHours" in body:
+        changes["threshold_hours"] = v.number(body, "thresholdHours", lo=0.5, hi=200)
+    if "thresholdDifficulty" in body:
+        changes["threshold_difficulty"] = v.number(body, "thresholdDifficulty", lo=1, hi=5)
+    return _org_view(ctx.repo.update_org(changes), ctx.role)
+
+
+# 部門 ---------------------------------------------------------------------
+def list_departments(ctx: OrgContext) -> list[dict]:
+    return [{"id": d["id"], "name": d["name"], "sortOrder": d.get("sort_order", 0)} for d in ctx.repo.list_departments()]
+
+
+def create_department(ctx: OrgContext, body: dict) -> dict:
+    ctx.require(*MANAGERS)
+    name = v.text(body, "name", max_len=40)
+    existing = ctx.repo.list_departments()
+    if any(d["name"] == name for d in existing):
+        raise Conflict("同じ名前の部門があります。")
+    dept = {"id": _new_id(), "name": name, "sort_order": len(existing)}
+    ctx.repo.put_department(dept)
+    return {"id": dept["id"], "name": name, "sortOrder": dept["sort_order"]}
+
+
+# 所属・招待 ---------------------------------------------------------------
+def _member_view(m: dict) -> dict:
+    return {
+        "userId": m["user_id"],
+        "email": m.get("email", ""),
+        "name": m.get("name", ""),
+        "role": m["role"],
+        "departmentId": m.get("department_id"),
+        "joinedAt": m.get("joined_at"),
+    }
+
+
+def list_members(ctx: OrgContext) -> list[dict]:
+    ctx.require(*MANAGERS)
+    members = [_member_view(m) for m in ctx.repo.list_members()]
+    order = {r: i for i, r in enumerate(v.ROLES)}
+    return sorted(members, key=lambda m: (order[m["role"]], m["name"]))
+
+
+def invite_member(settings: Settings, ctx: OrgContext, body: dict) -> dict:
+    ctx.require(*MANAGERS)
+    email = v.email(body)
+    name = v.text(body, "name", max_len=40)
+    allowed = ["owner", "staff"] if ctx.role == "consultant" else ["staff"]
+    role = v.choice(body, "role", allowed)
+    dept_id = body.get("departmentId")
+    if dept_id and dept_id not in {d["id"] for d in ctx.repo.list_departments()}:
+        raise BadRequest("部門が見つかりません。")
+
+    user_id = identity.ensure_user(settings, email, name)
+    if ctx.repo.get_member(user_id):
+        raise Conflict("この利用者はすでに登録されています。")
+    org = ctx.repo.get_org()
+    member = {
+        "user_id": user_id,
+        "email": email,
+        "name": name,
+        "role": role,
+        "department_id": dept_id,
+        "joined_at": _now(),
+        "invited_by": ctx.user.user_id,
+    }
+    ctx.repo.put_member(member, org_name=org["name"])
+    return {"member": _member_view(member), "loginUrl": settings.app_url}
+
+
+# 業務 ---------------------------------------------------------------------
+def _task_view(t: dict) -> dict:
+    return {
+        "id": t["id"],
+        "name": t["name"],
+        "departmentId": t.get("department_id"),
+        "assigneeId": t.get("assignee_id"),
+        "frequency": t["frequency"],
+        "minutesPerTime": t["minutes_per_time"],
+        "monthlyMinutes": v.monthly_minutes(t),
+        "tools": t.get("tools", []),
+        "painTags": t.get("pain_tags", []),
+        "memo": t.get("memo") or "",
+        "source": t.get("source", "manual"),
+        "status": t.get("status", "confirmed"),
+        "estimatedFields": t.get("estimated_fields", []),
+        "createdAt": t.get("created_at"),
+        "updatedAt": t.get("updated_at"),
+    }
+
+
+def _read_task_fields(body: dict, *, partial: bool) -> dict:
+    fields = {}
+
+    def has(key):
+        return not partial or key in body
+
+    if has("name"):
+        fields["name"] = v.text(body, "name")
+    if has("frequency"):
+        fields["frequency"] = v.choice(body, "frequency", list(v.FREQUENCIES))
+    if has("minutesPerTime"):
+        fields["minutes_per_time"] = v.number(body, "minutesPerTime", lo=5, hi=2400, integer=True)
+    if has("tools"):
+        fields["tools"] = v.choices(body, "tools", v.TOOLS)
+    if has("painTags"):
+        fields["pain_tags"] = v.choices(body, "painTags", v.PAIN_TAGS)
+    if has("memo"):
+        fields["memo"] = v.text(body, "memo", required=False, max_len=1000)
+    if has("status"):
+        fields["status"] = v.choice(body, "status", v.STATUSES, required=False, default="confirmed")
+    if "departmentId" in body:
+        fields["department_id"] = body.get("departmentId") or None
+    return fields
+
+
+def _check_department(ctx: OrgContext, dept_id):
+    if dept_id and dept_id not in {d["id"] for d in ctx.repo.list_departments()}:
+        raise BadRequest("部門が見つかりません。")
+
+
+def _check_assignee(ctx: OrgContext, assignee_id):
+    if assignee_id and not ctx.repo.get_member(assignee_id):
+        raise BadRequest("担当者が見つかりません。")
+
+
+def list_tasks(ctx: OrgContext, scope: str) -> list[dict]:
+    if ctx.role == "staff" or scope == "mine":
+        tasks = ctx.repo.list_tasks_for(ctx.user.user_id)
+    else:
+        tasks = ctx.repo.list_tasks()
+    return sorted((_task_view(t) for t in tasks), key=lambda t: t["createdAt"] or "", reverse=True)
+
+
+def _load_task(ctx: OrgContext, task_id: str) -> dict:
+    task = ctx.repo.get_task(task_id)
+    if not task or (not ctx.is_manager and task.get("assignee_id") != ctx.user.user_id):
+        raise NotFound("業務が見つかりません。")
+    return task
+
+
+def get_task(ctx: OrgContext, task_id: str) -> dict:
+    return _task_view(_load_task(ctx, task_id))
+
+
+def create_task(ctx: OrgContext, body: dict) -> dict:
+    fields = _read_task_fields(body, partial=False)
+    if ctx.is_manager:
+        assignee = body.get("assigneeId") or (ctx.user.user_id if ctx.role == "owner" else None)
+        _check_assignee(ctx, assignee)
+    else:
+        assignee = ctx.user.user_id  # 担当者は自分の業務だけを登録できる
+    if "department_id" not in fields:
+        fields["department_id"] = ctx.member.get("department_id")
+    _check_department(ctx, fields["department_id"])
+    task = {
+        "id": _new_id(),
+        **fields,
+        "assignee_id": assignee,
+        "source": "manual",
+        "estimated_fields": [],
+        "created_at": _now(),
+        "updated_at": _now(),
+        "created_by": ctx.user.user_id,
+    }
+    ctx.repo.put_task(task)
+    return _task_view(task)
+
+
+def update_task(ctx: OrgContext, task_id: str, body: dict) -> dict:
+    task = _load_task(ctx, task_id)
+    fields = _read_task_fields(body, partial=True)
+    if "department_id" in fields:
+        _check_department(ctx, fields["department_id"])
+    if "assigneeId" in body:
+        if not ctx.is_manager:
+            raise Forbidden("担当者は変更できません。")
+        _check_assignee(ctx, body.get("assigneeId"))
+        task["assignee_id"] = body.get("assigneeId") or None
+    # 人が直した項目は「推定」の印を外す
+    edited = {k for k in fields}
+    task["estimated_fields"] = [f for f in task.get("estimated_fields", []) if f not in edited]
+    task.update(fields)
+    task["updated_at"] = _now()
+    ctx.repo.put_task(task)
+    return _task_view(task)
+
+
+def delete_task(ctx: OrgContext, task_id: str) -> None:
+    _load_task(ctx, task_id)
+    ctx.repo.delete_task(task_id)

@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "lib": ["es2022"],
+    "strict": true,
+    "noImplicitAny": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "outDir": "cdk.out/tsc",
+    "types": ["node"]
+  },
+  "include": ["bin", "lib"],
+  "exclude": ["node_modules", "cdk.out"]
+}

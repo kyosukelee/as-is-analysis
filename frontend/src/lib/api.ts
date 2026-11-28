@@ -1,0 +1,97 @@
+import { idToken } from './auth';
+
+export type Role = 'consultant' | 'owner' | 'staff';
+export type Frequency = 'd' | 'w' | 'm' | 'y';
+
+export interface Membership {
+  orgId: string;
+  orgName: string;
+  role: Role;
+}
+export interface Me {
+  user: { id: string; email: string; isConsultant: boolean };
+  memberships: Membership[];
+}
+export interface Org {
+  id: string;
+  name: string;
+  hourlyRate: number;
+  thresholdHours: number;
+  thresholdDifficulty: number;
+  myRole: Role;
+}
+export interface Department {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+export interface Member {
+  userId: string;
+  email: string;
+  name: string;
+  role: Role;
+  departmentId: string | null;
+}
+export interface Task {
+  id: string;
+  name: string;
+  departmentId: string | null;
+  assigneeId: string | null;
+  frequency: Frequency;
+  minutesPerTime: number;
+  monthlyMinutes: number;
+  tools: string[];
+  painTags: string[];
+  memo: string;
+  source: 'manual' | 'ai';
+  status: 'draft' | 'confirmed';
+  estimatedFields: string[];
+  createdAt: string;
+}
+export type TaskInput = Pick<Task, 'name' | 'frequency' | 'minutesPerTime' | 'tools' | 'painTags' | 'memo' | 'status'> & {
+  departmentId?: string | null;
+  assigneeId?: string | null;
+};
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
+  const token = await idToken(retried);
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401 && !retried) return request<T>(method, path, body, true);
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.message ?? '通信に失敗しました。', res.status);
+  return data as T;
+}
+
+const org = (id: string) => `/orgs/${id}`;
+
+export const api = {
+  me: () => request<Me>('GET', '/me'),
+  createOrg: (name: string) => request<Org>('POST', '/orgs', { name }),
+  getOrg: (id: string) => request<Org>('GET', org(id)),
+  updateOrg: (id: string, changes: Partial<Pick<Org, 'name' | 'hourlyRate' | 'thresholdHours' | 'thresholdDifficulty'>>) =>
+    request<Org>('PATCH', org(id), changes),
+  departments: (id: string) => request<Department[]>('GET', `${org(id)}/departments`),
+  createDepartment: (id: string, name: string) => request<Department>('POST', `${org(id)}/departments`, { name }),
+  members: (id: string) => request<Member[]>('GET', `${org(id)}/members`),
+  invite: (id: string, input: { email: string; name: string; role: Role; departmentId: string | null }) =>
+    request<{ member: Member; loginUrl: string }>('POST', `${org(id)}/members`, input),
+  tasks: (id: string, scope: 'mine' | 'all') => request<Task[]>('GET', `${org(id)}/tasks?scope=${scope}`),
+  createTask: (id: string, input: TaskInput) => request<Task>('POST', `${org(id)}/tasks`, input),
+  updateTask: (id: string, taskId: string, input: Partial<TaskInput>) =>
+    request<Task>('PUT', `${org(id)}/tasks/${taskId}`, input),
+  deleteTask: (id: string, taskId: string) => request<void>('DELETE', `${org(id)}/tasks/${taskId}`),
+};
