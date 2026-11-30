@@ -27,7 +27,7 @@
 - AWS CLI v2(`aws configure` などで、管理者権限のある認証情報を設定済みであること)
 - (テストを動かす場合のみ)Python 3.12 以降
 
-以下のコマンドはすべて PowerShell で実行します。`you@example.com` は、ご自身のメールアドレスに置き換えてください。
+以下のコマンドはすべて PowerShell で実行します。PowerShell で `npm` や `npx` が「スクリプトの実行が無効」などのエラーで止まる場合は、`npm.cmd` / `npx.cmd` と書き換えて実行してください。`you@example.com` は、ご自身のメールアドレスに置き換えてください。
 
 最初に、使うリージョンを決めておきます(PowerShell を開き直したら、もう一度実行してください)。
 
@@ -69,12 +69,12 @@ cd ..
 cd infra
 npm ci
 $acct = aws sts get-caller-identity --query Account --output text
-npx cdk bootstrap "aws://$acct/$region"
+npx cdk bootstrap "aws://$acct/$region" -c region=$region -c senderEmail=you@example.com
 npx cdk deploy -c region=$region -c senderEmail=you@example.com -c budgetEmail=you@example.com -c budgetUsd=7
 cd ..
 ```
 
-- `cdk bootstrap` は、このアカウントとリージョンで初めて CDK を使うときだけ必要です。
+- `cdk bootstrap` は、このアカウントとリージョンで初めて CDK を使うときだけ必要です。アプリの設定を読み込むため、`senderEmail` の指定も必要です。
 - `budgetUsd` は月の予算(米ドル)です。7ドルで約1,000円です。実績が80%、予測が100%を超えると `budgetEmail` にメールが届きます。
 - 終わると `AppUrl`(画面の URL)と `UserPoolId` が表示されます。
 
