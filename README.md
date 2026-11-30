@@ -19,7 +19,7 @@
 | ログイン | Cognito(Essentials、メールのコード)+ SES | `frontend/src/lib/auth.ts` |
 | 構築 | CDK(TypeScript) | `infra/` |
 
-画面と API は同じ URL で配信します(CloudFront の `/api/*` を API Gateway に転送)。リージョンは東京(ap-northeast-1)です。
+画面と API は同じ URL で配信します(CloudFront の `/api/*` を API Gateway に転送)。リージョンは東京(ap-northeast-1)が既定です。AWSの新しい登録方式(プロジェクト型)で作ったアカウントは、割り当てられたリージョン(日本からの登録ならシドニー ap-southeast-2)でしか使えないため、下の `$region` をそのリージョンにしてください。
 
 ## 必要なもの
 
@@ -28,6 +28,12 @@
 - (テストを動かす場合のみ)Python 3.12 以降
 
 以下のコマンドはすべて PowerShell で実行します。`you@example.com` は、ご自身のメールアドレスに置き換えてください。
+
+最初に、使うリージョンを決めておきます(PowerShell を開き直したら、もう一度実行してください)。
+
+```powershell
+$region = "ap-northeast-1"   # プロジェクト型のアカウントなら "ap-southeast-2" など
+```
 
 ## はじめてのデプロイ
 
@@ -43,7 +49,7 @@ cd C:\dev\gyomu-tanaoroshi
 ログイン用のコードは、このアドレスから送られます。実行すると確認メールが届くので、本文のリンクを押してください。
 
 ```powershell
-aws sesv2 create-email-identity --email-identity you@example.com --region ap-northeast-1
+aws sesv2 create-email-identity --email-identity you@example.com --region $region
 ```
 
 SES は最初「サンドボックス」状態で、**確認済みのアドレスにしかメールを送れません**。テストで招待する人のアドレスも、同じコマンドで確認しておいてください。実際の顧客に使ってもらう前に、AWS コンソールの SES →「アカウントダッシュボード」から本番アクセスを申請します。
@@ -63,8 +69,8 @@ cd ..
 cd infra
 npm ci
 $acct = aws sts get-caller-identity --query Account --output text
-npx cdk bootstrap "aws://$acct/ap-northeast-1"
-npx cdk deploy -c senderEmail=you@example.com -c budgetEmail=you@example.com -c budgetUsd=7
+npx cdk bootstrap "aws://$acct/$region"
+npx cdk deploy -c region=$region -c senderEmail=you@example.com -c budgetEmail=you@example.com -c budgetUsd=7
 cd ..
 ```
 
@@ -75,10 +81,10 @@ cd ..
 ### 5. 自分をコンサルタントとして登録する
 
 ```powershell
-$pool = aws cloudformation describe-stacks --stack-name GyomuTanaoroshi --region ap-northeast-1 --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text
-aws cognito-idp admin-create-user --user-pool-id $pool --username you@example.com --user-attributes Name=email,Value=you@example.com Name=email_verified,Value=true --message-action SUPPRESS --region ap-northeast-1
-aws cognito-idp admin-set-user-password --user-pool-id $pool --username you@example.com --password ("Gt-" + [guid]::NewGuid().ToString() + "-Aa1!") --permanent --region ap-northeast-1
-aws cognito-idp admin-add-user-to-group --user-pool-id $pool --username you@example.com --group-name consultants --region ap-northeast-1
+$pool = aws cloudformation describe-stacks --stack-name GyomuTanaoroshi --region $region --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text
+aws cognito-idp admin-create-user --user-pool-id $pool --username you@example.com --user-attributes Name=email,Value=you@example.com Name=email_verified,Value=true --message-action SUPPRESS --region $region
+aws cognito-idp admin-set-user-password --user-pool-id $pool --username you@example.com --password ("Gt-" + [guid]::NewGuid().ToString() + "-Aa1!") --permanent --region $region
+aws cognito-idp admin-add-user-to-group --user-pool-id $pool --username you@example.com --group-name consultants --region $region
 ```
 
 パスワードはランダムな値を設定するだけで、使いません(ログインはメールのコードで行います)。
@@ -95,7 +101,7 @@ aws cognito-idp admin-add-user-to-group --user-pool-id $pool --username you@exam
 
 ```powershell
 cd frontend; npm run build; cd ..
-cd infra; npx cdk deploy -c senderEmail=you@example.com -c budgetEmail=you@example.com -c budgetUsd=7; cd ..
+cd infra; npx cdk deploy -c region=$region -c senderEmail=you@example.com -c budgetEmail=you@example.com -c budgetUsd=7; cd ..
 ```
 
 ## テスト(任意)
