@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Me, type Membership } from './lib/api';
 import { initAuth, isSignedIn, signOut, type AppConfig } from './lib/auth';
+import { demoSignedIn, demoSignOut } from './lib/demoApi';
+import { DEMO } from './lib/mode';
+import DemoLogin from './screens/DemoLogin';
 import { storage } from './lib/storage';
 import Login from './screens/Login';
 import ClientList from './screens/ClientList';
@@ -25,12 +28,18 @@ export default function App() {
       const me = await api.me();
       setState({ kind: 'ready', me });
     } catch {
-      if (!isSignedIn()) setState({ kind: 'signedOut' });
+      if (DEMO || !isSignedIn()) setState({ kind: 'signedOut' });
       else setState({ kind: 'error', message: '情報を読み込めませんでした。時間をおいて再読み込みしてください。' });
     }
   }, []);
 
   useEffect(() => {
+    if (DEMO) {
+      // デモ版は Cognito を使わず、画面で立場を選んで入る
+      if (demoSignedIn()) loadMe();
+      else setState({ kind: 'signedOut' });
+      return;
+    }
     fetch('/config.json')
       .then((res) => {
         if (!res.ok) throw new Error();
@@ -51,14 +60,15 @@ export default function App() {
   };
 
   const logout = () => {
-    signOut();
+    if (DEMO) demoSignOut();
+    else signOut();
     chooseOrg(null);
     setState({ kind: 'signedOut' });
   };
 
   if (state.kind === 'loading') return <div className="center" aria-busy="true">読み込み中…</div>;
   if (state.kind === 'error') return <div className="center"><p className="notice error">{state.message}</p></div>;
-  if (state.kind === 'signedOut') return <Login onSignedIn={loadMe} />;
+  if (state.kind === 'signedOut') return DEMO ? <DemoLogin onSignedIn={loadMe} /> : <Login onSignedIn={loadMe} />;
 
   const { me } = state;
   const membership: Membership | undefined = me.memberships.find((m) => m.orgId === orgId);

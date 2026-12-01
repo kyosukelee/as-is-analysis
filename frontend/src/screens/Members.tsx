@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, type Membership, type Role } from '../lib/api';
 import { ROLE_LABELS } from '../lib/labels';
+import { DEMO } from '../lib/mode';
 import type { OrgData } from './OrgView';
 import { ErrorNotice, Section, errorText } from './parts';
 
@@ -82,7 +83,12 @@ export default function Members({ membership, data, onChanged }: { membership: M
           </div>
         </div>
         <ErrorNotice message={error} />
-        {invited && (
+        {invited && DEMO && (
+          <div className="notice ok" role="status">
+            {invited.name}さんを登録しました。本番では、本人がメールアドレスを入力すると、ログイン用のコードがメールで届きます(デモ版ではメールは送られません)。
+          </div>
+        )}
+        {invited && !DEMO && (
           <div className="notice ok" role="status">
             {invited.name}さんを登録しました。次のURLをお伝えください。{invited.email} を入力すると、ログイン用のコードがメールで届きます。
             <div className="row" style={{ marginTop: 8 }}>

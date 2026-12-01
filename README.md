@@ -114,6 +114,17 @@ python -m pytest
 
 AWS は moto でモックするので、実際の AWS には接続しません。
 
+## デモ版(ブラウザだけで動く)
+
+ポートフォリオなどで試してもらうための版です。同じ画面を、ブラウザの中の模擬 API と架空の見本データで動かします(`frontend/src/lib/demoApi.ts`)。AWS は使わず、入力した内容はそのブラウザの中だけに残り、再読み込みすると元に戻ります。ログインは、メールのコードの代わりに立場(担当者・責任者・コンサルタント)を選ぶだけです。
+
+```powershell
+cd frontend
+npm run build:demo
+```
+
+`frontend/dist-demo` に出力されたファイルを、GitHub Pages などの静的ホスティングにそのまま置けば公開できます(どのフォルダに置いても動きます)。
+
 ## 費用について
 
 - Lambda・DynamoDB(合計25以内)・Cognito(月1万人まで)・CloudFront は、常時無料の範囲で使う設計です。

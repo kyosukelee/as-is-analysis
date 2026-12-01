@@ -1,4 +1,9 @@
 import { idToken } from './auth';
+import { demoApi } from './demoApi';
+import { ApiError } from './errors';
+import { DEMO } from './mode';
+
+export { ApiError };
 
 export type Role = 'consultant' | 'owner' | 'staff';
 export type Frequency = 'd' | 'w' | 'm' | 'y';
@@ -53,11 +58,6 @@ export type TaskInput = Pick<Task, 'name' | 'frequency' | 'minutesPerTime' | 'to
   assigneeId?: string | null;
 };
 
-export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
 
 async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
   const token = await idToken(retried);
@@ -78,7 +78,7 @@ async function request<T>(method: string, path: string, body?: unknown, retried 
 
 const org = (id: string) => `/orgs/${id}`;
 
-export const api = {
+const realApi = {
   me: () => request<Me>('GET', '/me'),
   createOrg: (name: string) => request<Org>('POST', '/orgs', { name }),
   getOrg: (id: string) => request<Org>('GET', org(id)),
@@ -95,3 +95,8 @@ export const api = {
     request<Task>('PUT', `${org(id)}/tasks/${taskId}`, input),
   deleteTask: (id: string, taskId: string) => request<void>('DELETE', `${org(id)}/tasks/${taskId}`),
 };
+
+export type Api = typeof realApi;
+
+/** 本番は API Gateway、デモ版はブラウザの中の模擬 API を使う */
+export const api: Api = DEMO ? demoApi : realApi;
