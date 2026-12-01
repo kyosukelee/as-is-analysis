@@ -1,6 +1,6 @@
 // デモ版の模擬 API。本番のバックエンド(backend/app/services.py)と同じ役割ごとの権限で動き、
 // データはこのブラウザのメモリの中だけに置く(再読み込みで見本データに戻る)。
-import type { Api, Department, Frequency, Member, Org, Role, Task, TaskInput } from './api';
+import type { AiLog, Api, Department, ExtractItem, Frequency, Member, Org, Role, Task, TaskInput } from './api';
 import { ApiError } from './errors';
 
 const PER_MONTH: Record<Frequency, number> = { d: 20, w: 4, m: 1, y: 0.25 };
@@ -110,6 +110,52 @@ export const DEMO_PERSONAS: DemoPersona[] = [
   { userId: 'u-tanaka', label: '責任者として試す', description: '田中 一郎(総務)。自社の全員の業務を見て、担当者を招待できる立場' },
   { userId: 'u-consultant', label: 'コンサルタントとして試す', description: '複数の顧客企業を担当し、業務一覧や設定を扱う立場' },
 ];
+
+// ---- AI 抽出の代わり(デモは AI を呼ばず、決まった規則でメモを読む) ------------
+const aiLogs: Record<string, AiLog[]> = {};
+const interviews = new Set<string>();
+
+function pick<T extends string>(text: string, rules: [RegExp, T][]): T[] {
+  return rules.filter(([re]) => re.test(text)).map(([, v]) => v);
+}
+
+function demoExtract(note: string, orgId: string): ExtractItem[] {
+  const lines = note
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^[・\-*]/.test(l))
+    .map((l) => l.replace(/^[・\-*]\s*/, ''));
+  return lines.slice(0, 30).map((line) => {
+    const [head] = line.split(/[::、。(]/);
+    const estimated: string[] = [];
+    const freq = pick<Frequency>(line, [[/毎日|日次/, 'd'], [/毎週|週に|週1/, 'w'], [/毎月|月に|月1|月次/, 'm'], [/年に|年1|毎年/, 'y']])[0];
+    if (!freq) estimated.push('frequency');
+    let minutes = 0;
+    const hours = line.match(/(\d+(?:\.\d+)?)\s*時間/);
+    const mins = line.match(/(\d+)\s*分/);
+    if (/半日/.test(line)) minutes = 240;
+    else if (hours) minutes = Math.round(Number(hours[1]) * 60);
+    else if (mins) minutes = Number(mins[1]);
+    if (!minutes) {
+      minutes = 60;
+      estimated.push('minutes_per_time');
+    }
+    const dept = departments[orgId].find((d) => line.includes(d.name) || note.split('\n')[0].includes(d.name));
+    const member = members[orgId].find((m) => m.role !== 'consultant' && line.includes(m.name.split(' ')[0]))
+      ?? members[orgId].find((m) => m.role !== 'consultant' && note.split('\n')[0].includes(m.name.split(' ')[0]));
+    return {
+      name: (head || line).slice(0, 40),
+      departmentId: dept?.id ?? null,
+      assigneeId: member?.userId ?? null,
+      frequency: freq ?? 'm',
+      minutesPerTime: Math.max(5, Math.min(2400, minutes)),
+      tools: pick(line, [[/Excel|エクセル/i, 'excel'], [/紙|領収書|申請書/, 'paper'], [/電話|FAX|ファックス/i, 'phone'], [/メール/, 'mail'], [/会計ソフト|ネットバンキング|システム/, 'soft']]),
+      painTags: pick(line, [[/転記|写し|写して|二重/, 'copy'], [/押印|ハンコ|判子/, 'stamp'], [/しか分から|一人しか|属人/, 'solo'], [/確認待ち|待ち|止まる/, 'wait'], [/探す|探して/, 'search'], [/集計/, 'sum']]),
+      estimatedFields: estimated,
+      evidence: line.slice(0, 40),
+    };
+  });
+}
 
 // ---- ログイン中の利用者 -----------------------------------------------------
 let currentUserId: string | null = null;
@@ -275,6 +321,54 @@ export const demoApi: Api = {
     t.estimatedFields = t.estimatedFields.filter((f) => !edited.includes(f)); // 人が直した項目は「推定」の印を外す
     Object.assign(t, clone(input), { updatedAt: now() });
     return taskView(t);
+  },
+  async aiStatus() {
+    await wait();
+    return { enabled: true, provider: 'demo', model: 'デモ用の簡易ルール(AIは呼びません)', region: '-' };
+  },
+  async extract(id, note) {
+    await wait();
+    const ctx = context(id);
+    ctx.require('consultant');
+    if (note.trim().length < 20) throw new ApiError('面談メモは20文字以上で入力してください。', 400);
+    const items = demoExtract(note, id);
+    const interviewId = newId();
+    interviews.add(interviewId);
+    (aiLogs[id] ??= []).unshift({ sentAt: now(), provider: 'demo', model: 'デモ用の簡易ルール', chars: note.trim().length, items: items.length, status: 'ok' });
+    return { interviewId, provider: 'demo', model: 'デモ用の簡易ルール', items };
+  },
+  async createAiDrafts(id, interviewId, items) {
+    await wait();
+    const ctx = context(id);
+    ctx.require('consultant');
+    if (!interviews.has(interviewId)) throw new ApiError('面談メモが見つかりません。', 400);
+    if (!items.length) throw new ApiError('登録する業務を選んでください。', 400);
+    return items.map((item) => {
+      checkTask(item);
+      const t: StoredTask = {
+        id: newId(),
+        name: item.name.trim(),
+        departmentId: item.departmentId,
+        assigneeId: item.assigneeId,
+        frequency: item.frequency,
+        minutesPerTime: item.minutesPerTime,
+        tools: [...item.tools],
+        painTags: [...item.painTags],
+        memo: item.memo,
+        source: 'ai',
+        status: 'draft',
+        estimatedFields: item.estimatedFields.filter((f) => f === 'frequency' || f === 'minutes_per_time'),
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      tasks[id].push(t);
+      return taskView(t);
+    });
+  },
+  async aiLogs(id) {
+    await wait();
+    context(id).require('consultant', 'owner');
+    return clone(aiLogs[id] ?? []);
   },
   async deleteTask(id, taskId) {
     await wait();

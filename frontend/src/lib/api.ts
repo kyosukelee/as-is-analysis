@@ -53,6 +53,38 @@ export interface Task {
   estimatedFields: string[];
   createdAt: string;
 }
+export interface AiStatus {
+  enabled: boolean;
+  provider: string | null;
+  model: string | null;
+  region: string;
+}
+/** AI が面談メモから抜き出した業務の候補(まだ登録されていない) */
+export interface ExtractItem {
+  name: string;
+  departmentId: string | null;
+  assigneeId: string | null;
+  frequency: Frequency;
+  minutesPerTime: number;
+  tools: string[];
+  painTags: string[];
+  estimatedFields: string[];
+  evidence: string;
+}
+export interface ExtractResult {
+  interviewId: string;
+  provider: string;
+  model: string;
+  items: ExtractItem[];
+}
+export interface AiLog {
+  sentAt: string;
+  provider: string | null;
+  model: string | null;
+  chars: number;
+  items: number;
+  status: 'ok' | 'failed';
+}
 export type TaskInput = Pick<Task, 'name' | 'frequency' | 'minutesPerTime' | 'tools' | 'painTags' | 'memo' | 'status'> & {
   departmentId?: string | null;
   assigneeId?: string | null;
@@ -94,6 +126,12 @@ const realApi = {
   updateTask: (id: string, taskId: string, input: Partial<TaskInput>) =>
     request<Task>('PUT', `${org(id)}/tasks/${taskId}`, input),
   deleteTask: (id: string, taskId: string) => request<void>('DELETE', `${org(id)}/tasks/${taskId}`),
+  aiStatus: () => request<AiStatus>('GET', '/ai/status'),
+  extract: (id: string, note: string, heldOn: string) =>
+    request<ExtractResult>('POST', `${org(id)}/interviews/extract`, { note, heldOn }),
+  createAiDrafts: (id: string, interviewId: string, items: (ExtractItem & { memo: string })[]) =>
+    request<Task[]>('POST', `${org(id)}/tasks/ai-drafts`, { interviewId, items }),
+  aiLogs: (id: string) => request<AiLog[]>('GET', `${org(id)}/ai-logs`),
 };
 
 export type Api = typeof realApi;

@@ -3,16 +3,18 @@ import { api, type Department, type Me, type Member, type Membership, type Org, 
 import { ROLE_LABELS } from '../lib/labels';
 import AllTasks from './AllTasks';
 import Departments from './Departments';
+import Interview from './Interview';
 import Members from './Members';
 import MyTasks from './MyTasks';
 import Settings from './Settings';
 import TaskForm from './TaskForm';
 import { Brand, ErrorNotice, errorText } from './parts';
 
-type Tab = 'mine' | 'all' | 'members' | 'departments' | 'settings';
+type Tab = 'mine' | 'all' | 'interview' | 'members' | 'departments' | 'settings';
 const TAB_LABELS: Record<Tab, string> = {
   mine: 'わたしの業務',
   all: '業務一覧',
+  interview: '面談メモ(AI)',
   members: 'メンバー',
   departments: '部門',
   settings: '設定',
@@ -20,7 +22,7 @@ const TAB_LABELS: Record<Tab, string> = {
 const TABS_BY_ROLE = {
   staff: ['mine'],
   owner: ['mine', 'all', 'members', 'departments'],
-  consultant: ['all', 'members', 'departments', 'settings'],
+  consultant: ['all', 'interview', 'members', 'departments', 'settings'],
 } as const satisfies Record<Membership['role'], readonly Tab[]>;
 
 export interface OrgData {
@@ -113,6 +115,7 @@ export default function OrgView({
         <MyTasks me={me} membership={membership} data={data} onEdit={setEditing} onAdd={() => setEditing('new')} onReload={load} />
       )}
       {data && tab === 'all' && <AllTasks data={data} onEdit={setEditing} onAdd={() => setEditing('new')} />}
+      {data && tab === 'interview' && <Interview data={data} onChanged={load} />}
       {data && tab === 'members' && <Members membership={membership} data={data} onChanged={load} />}
       {data && tab === 'departments' && <Departments membership={membership} data={data} onChanged={load} />}
       {data && tab === 'settings' && <Settings data={data} onChanged={load} />}

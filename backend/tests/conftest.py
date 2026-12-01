@@ -19,6 +19,8 @@ def aws():
         TABLE_ARN="",
         TENANT_ROLE_ARN="",
         APP_URL="https://example.cloudfront.net",
+        AI_PROVIDER="",
+        AI_MODEL_ID="",
     )
     with mock_aws():
         ddb = boto3.client("dynamodb", region_name="ap-northeast-1")

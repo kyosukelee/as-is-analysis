@@ -17,5 +17,6 @@ new GyomuStack(app, 'GyomuTanaoroshi', {
   senderEmail,
   budgetEmail: app.node.tryGetContext('budgetEmail') ?? senderEmail,
   budgetUsd: Number(app.node.tryGetContext('budgetUsd') ?? 7),
-  description: '業務棚卸し(第1段階)',
+  aiModelId: app.node.tryGetContext('aiModelId') || undefined,
+  description: '業務棚卸し',
 });

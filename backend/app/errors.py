@@ -40,3 +40,15 @@ class Conflict(ApiError):
     """すでに登録されています。"""
     status = 409
     code = "conflict"
+
+
+class BadGateway(ApiError):
+    """AI の呼び出しに失敗しました。時間をおいてもう一度お試しください。"""
+    status = 502
+    code = "ai_failed"
+
+
+class ServiceUnavailable(ApiError):
+    """この環境では AI が設定されていません。"""
+    status = 503
+    code = "ai_unavailable"

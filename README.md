@@ -1,13 +1,14 @@
-# 業務棚卸し(第1段階)
+# 業務棚卸し
 
-顧客と一緒に業務を棚卸しし、自動化の候補を選ぶためのツールです。第1段階では、次の機能が動きます。
+顧客と一緒に業務を棚卸しし、自動化の候補を選ぶためのツールです。現在、次の機能が動きます。
 
 - メールに届くコードでのログイン(パスワードなし・招待制)
 - 会社ごとのデータ分離(Lambda の処理と IAM の権限の両方で守る)
 - 担当者のスマホ画面:わたしの業務、業務の追加・編集(タップ中心の入力)
 - コンサル・責任者の画面:業務一覧(全部門)、メンバーの招待、部門、設定(時給・区分のしきい値)
+- 面談メモからのAI抽出(第2段階):コンサルが面談メモを貼ると、生成AI(Amazon Bedrock)が業務一覧の下書きを作る。コンサルが直して登録すると、担当者の画面に「AI下書き」として届き、担当者が確定する。送信のたびに「AI送信記録」に残る
 
-第2段階以降(AI抽出、優先順位マトリクス、効果試算、提案書、公開デモ)は、この土台の上に足していきます。
+第3段階以降(優先順位マトリクス、効果試算、提案書)は、この土台の上に足していきます。
 
 ## 構成
 
@@ -17,6 +18,7 @@
 | API | API Gateway(HTTP API)+ Lambda(Python 3.12) | `backend/` |
 | データベース | DynamoDB(プロビジョンド方式、テーブル15 + GSI1 10) | `backend/app/repository.py` |
 | ログイン | Cognito(Essentials、メールのコード)+ SES | `frontend/src/lib/auth.ts` |
+| AI | Amazon Bedrock(Converse API。モデルはデプロイ時に指定) | `backend/app/ai.py` |
 | 構築 | CDK(TypeScript) | `infra/` |
 
 画面と API は同じ URL で配信します(CloudFront の `/api/*` を API Gateway に転送)。リージョンは東京(ap-northeast-1)が既定です。AWSの新しい登録方式(プロジェクト型)で作ったアカウントは、割り当てられたリージョン(日本からの登録ならシドニー ap-southeast-2)でしか使えないため、下の `$region` をそのリージョンにしてください。
@@ -97,11 +99,41 @@ aws cognito-idp admin-add-user-to-group --user-pool-id $pool --username you@exam
 2. 「メンバー」で責任者・担当者を招待する(表示された URL を本人に伝える)
 3. 担当者はスマホでログインし、「業務を追加」から自分の業務を入力する
 
+## AI(面談メモからの抽出)を使う
+
+AI を使うには、デプロイのときに Bedrock のモデル(推論プロファイル)ID を `aiModelId` で指定します。指定しなければ、AI の画面は「設定されていません」と表示され、ほかの機能はそのまま使えます。
+
+### 1. そのリージョンで使えるモデルを確かめる
+
+```powershell
+'[{"role":"user","content":[{"text":"hello"}]}]' | Set-Content -Encoding ascii msg.json
+aws bedrock-runtime converse --region $region --model-id <モデルID> --messages file://msg.json --query "output.message.content[0].text"
+```
+
+返事が返ってくれば、そのモデルを使えます。候補は次で一覧にできます。
+
+```powershell
+aws bedrock list-inference-profiles --region $region --query "inferenceProfileSummaries[].inferenceProfileId" --output text
+```
+
+- Anthropic(Claude)のモデルは、初回だけ利用目的の登録が必要です。「use case details have not been submitted」と出たら、AWS コンソールの Amazon Bedrock →「モデルカタログ」から登録してください。
+- AWS の新しい登録方式(プロジェクト型)のアカウントは、リージョンをまたぐ推論プロファイル(`au.` などで始まるもの)が使えない場合があります。そのときは、そのリージョンだけで動くモデルを選びます。
+
+### 2. モデルを指定してデプロイする
+
+```powershell
+cd infra
+npx cdk deploy -c region=$region -c senderEmail=you@example.com -c budgetEmail=you@example.com -c budgetUsd=7 -c aiModelId=<モデルID>
+cd ..
+```
+
+Lambda には、指定したモデルを呼ぶ権限だけが付きます。費用は使った分だけ(入力と出力の文字量に応じた課金)で、面談メモ1件あたりはごくわずかです。
+
 ## 更新するとき
 
 ```powershell
 cd frontend; npm run build; cd ..
-cd infra; npx cdk deploy -c region=$region -c senderEmail=you@example.com -c budgetEmail=you@example.com -c budgetUsd=7; cd ..
+cd infra; npx cdk deploy -c region=$region -c senderEmail=you@example.com -c budgetEmail=you@example.com -c budgetUsd=7 -c aiModelId=<モデルID>; cd ..
 ```
 
 ## テスト(任意)
@@ -142,6 +174,7 @@ backend/app/handler.py      API の入口(ルーティング)
 backend/app/services.py     処理本体と役割ごとの権限
 backend/app/repository.py   データの読み書き(リポジトリ層)
 backend/app/tenancy.py      会社ごとに絞った DynamoDB 接続(STS + LeadingKeys)
+backend/app/ai.py           面談メモからの AI 抽出(Bedrock / 確認用の fake)と出力の整形
 infra/lib/gyomu-stack.ts    AWS の構成一式
-frontend/src/screens/       画面
+frontend/src/screens/       画面(面談メモの AI 抽出は Interview.tsx)
 ```

@@ -12,6 +12,8 @@ class Settings:
     app_url: str
     consultant_group: str
     region: str
+    ai_provider: str  # bedrock / fake / 空(AIなし)
+    ai_model_id: str
 
 
 def load() -> Settings:
@@ -23,4 +25,6 @@ def load() -> Settings:
         app_url=os.environ.get("APP_URL", ""),
         consultant_group=os.environ.get("CONSULTANT_GROUP", "consultants"),
         region=os.environ.get("AWS_REGION", "ap-northeast-1"),
+        ai_provider=os.environ.get("AI_PROVIDER", ""),
+        ai_model_id=os.environ.get("AI_MODEL_ID", ""),
     )

@@ -20,6 +20,7 @@ TASK = r"(?P<task_id>[0-9a-f]{12})"
 # (メソッド, パス, 処理, 顧客企業の中の処理か)
 ROUTES = [
     ("GET", r"/me", lambda s, u, ctx, b, q, p: services.me(s, u), False),
+    ("GET", r"/ai/status", lambda s, u, ctx, b, q, p: services.ai_status(s), False),
     ("POST", r"/orgs", lambda s, u, ctx, b, q, p: services.create_org(s, u, b), False),
     ("GET", rf"/orgs/{ORG}", lambda s, u, ctx, b, q, p: services.get_org(ctx), True),
     ("PATCH", rf"/orgs/{ORG}", lambda s, u, ctx, b, q, p: services.update_org(ctx, b), True),
@@ -29,6 +30,9 @@ ROUTES = [
     ("POST", rf"/orgs/{ORG}/members", lambda s, u, ctx, b, q, p: services.invite_member(s, ctx, b), True),
     ("GET", rf"/orgs/{ORG}/tasks", lambda s, u, ctx, b, q, p: services.list_tasks(ctx, q.get("scope", "all")), True),
     ("POST", rf"/orgs/{ORG}/tasks", lambda s, u, ctx, b, q, p: services.create_task(ctx, b), True),
+    ("POST", rf"/orgs/{ORG}/tasks/ai-drafts", lambda s, u, ctx, b, q, p: services.create_ai_drafts(ctx, b), True),
+    ("POST", rf"/orgs/{ORG}/interviews/extract", lambda s, u, ctx, b, q, p: services.extract_from_interview(s, ctx, b), True),
+    ("GET", rf"/orgs/{ORG}/ai-logs", lambda s, u, ctx, b, q, p: services.list_ai_logs(ctx), True),
     ("GET", rf"/orgs/{ORG}/tasks/{TASK}", lambda s, u, ctx, b, q, p: services.get_task(ctx, p["task_id"]), True),
     ("PUT", rf"/orgs/{ORG}/tasks/{TASK}", lambda s, u, ctx, b, q, p: services.update_task(ctx, p["task_id"], b), True),
     ("DELETE", rf"/orgs/{ORG}/tasks/{TASK}", lambda s, u, ctx, b, q, p: services.delete_task(ctx, p["task_id"]), True),

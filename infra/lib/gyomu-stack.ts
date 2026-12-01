@@ -22,6 +22,8 @@ export interface GyomuStackProps extends StackProps {
   readonly budgetEmail: string;
   /** 月の予算(米ドル)。約1,000円を想定 */
   readonly budgetUsd: number;
+  /** 面談メモの AI 抽出に使う Bedrock のモデル(推論プロファイル)ID。空なら AI を使わない */
+  readonly aiModelId?: string;
 }
 
 /**
@@ -102,13 +104,15 @@ export class GyomuStack extends Stack {
         exclude: ['tests', '**/__pycache__', '.pytest_cache', '*.pyc'],
       }),
       memorySize: 256,
-      timeout: Duration.seconds(10),
+      timeout: Duration.seconds(29), // AI の応答を待つため(API Gateway の上限30秒に合わせる)
       logGroup: new logs.LogGroup(this, 'ApiLogs', { retention: logs.RetentionDays.ONE_MONTH, removalPolicy: RemovalPolicy.DESTROY }),
       environment: {
         TABLE_NAME: table.tableName,
         TABLE_ARN: table.tableArn,
         USER_POOL_ID: userPool.userPoolId,
         CONSULTANT_GROUP: 'consultants',
+        AI_PROVIDER: props.aiModelId ? 'bedrock' : '',
+        AI_MODEL_ID: props.aiModelId ?? '',
       },
     });
 
@@ -125,6 +129,19 @@ export class GyomuStack extends Stack {
         resources: [userPool.userPoolArn],
       }),
     );
+
+    // 面談メモの AI 抽出: 指定したモデル(推論プロファイルとその元のモデル)だけを呼べる
+    if (props.aiModelId) {
+      apiFn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['bedrock:InvokeModel'],
+          resources: [
+            `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${props.aiModelId}`,
+            `arn:aws:bedrock:*::foundation-model/${props.aiModelId.replace(/^(au|jp|apac|us|eu|global)\./, '')}`,
+          ],
+        }),
+      );
+    }
 
     // テナント用ロール: 引き受けるときに顧客企業ごとのセッションポリシー(LeadingKeys)で絞る
     const tenantRole = new iam.Role(this, 'TenantDataRole', {

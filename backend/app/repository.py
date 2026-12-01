@@ -8,6 +8,8 @@ API の処理からは DynamoDB を直接呼ばず、必ずここを通す。デ
   所属       PK=ORG#{org}  SK=MEMBER#{user}   GSI1PK=USER#{user}            GSI1SK=ORG#{org}
   部門       PK=ORG#{org}  SK=DEPT#{dept}
   業務       PK=ORG#{org}  SK=TASK#{task}     GSI1PK=ORG#{org}#USER#{担当者} GSI1SK=TASK#{task}
+  面談メモ   PK=ORG#{org}  SK=INTERVIEW#{日付}#{id}
+  AI送信記録 PK=ORG#{org}  SK=AILOG#{日時}#{id}
 """
 from decimal import Decimal
 
@@ -182,3 +184,29 @@ class OrgRepository:
 
     def delete_task(self, task_id: str) -> None:
         self.table.delete_item(Key={"PK": self.pk, "SK": f"TASK#{task_id}"})
+
+    # 面談メモ ------------------------------------------------------------
+    def put_interview(self, interview: dict) -> None:
+        sk = f"INTERVIEW#{interview['held_on']}#{interview['id']}"
+        self.table.put_item(Item=_to_dynamo({"PK": self.pk, "SK": sk, "type": "interview", **interview}))
+
+    def get_interview(self, interview_id: str) -> dict | None:
+        items = _query_all(
+            self.table,
+            KeyConditionExpression=Key("PK").eq(self.pk) & Key("SK").begins_with("INTERVIEW#"),
+        )
+        found = next((it for it in items if it.get("id") == interview_id), None)
+        return _strip_keys(found) if found else None
+
+    # AI送信記録 ----------------------------------------------------------
+    def put_ai_log(self, log: dict) -> None:
+        sk = f"AILOG#{log['sent_at']}#{log['id']}"
+        self.table.put_item(Item=_to_dynamo({"PK": self.pk, "SK": sk, "type": "ailog", **log}))
+
+    def list_ai_logs(self) -> list[dict]:
+        items = _query_all(
+            self.table,
+            KeyConditionExpression=Key("PK").eq(self.pk) & Key("SK").begins_with("AILOG#"),
+            ScanIndexForward=False,
+        )
+        return [_strip_keys(it) for it in items]

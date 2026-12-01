@@ -8,14 +8,20 @@
 import uuid
 from datetime import datetime, timezone
 
-from . import identity, validation as v
+import logging
+import re
+
+from . import ai, identity, validation as v
 from .auth import CurrentUser
 from .config import Settings
-from .errors import BadRequest, Conflict, Forbidden, NotFound
+from .errors import BadGateway, BadRequest, Conflict, Forbidden, NotFound, ServiceUnavailable
 from .repository import MembershipLookup, OrgRepository
 from .tenancy import lookup_table, tenant_table
 
 MANAGERS = ("consultant", "owner")
+NOTE_MIN, NOTE_MAX = 20, 8000
+MAX_DRAFTS = 50
+logger = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -316,3 +322,110 @@ def update_task(ctx: OrgContext, task_id: str, body: dict) -> dict:
 def delete_task(ctx: OrgContext, task_id: str) -> None:
     _load_task(ctx, task_id)
     ctx.repo.delete_task(task_id)
+
+
+# 面談メモからの AI 下書き(第2段階) ----------------------------------------
+def ai_status(settings: Settings) -> dict:
+    """送信前の確認画面に出す、AI の送り先。"""
+    ex = ai.extractor(settings)
+    return {
+        "enabled": ex is not None,
+        "provider": ex.provider if ex else None,
+        "model": ex.model if ex else None,
+        "region": settings.region,
+    }
+
+
+def extract_from_interview(settings: Settings, ctx: OrgContext, body: dict) -> dict:
+    ctx.require("consultant")
+    note = v.text(body, "note", max_len=NOTE_MAX)
+    if len(note) < NOTE_MIN:
+        raise BadRequest(f"面談メモは{NOTE_MIN}文字以上で入力してください。")
+    held_on = body.get("heldOn") or _now()[:10]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(held_on)):
+        raise BadRequest("面談日の形式が正しくありません。")
+    ex = ai.extractor(settings)
+    if ex is None:
+        raise ServiceUnavailable()
+
+    departments = ctx.repo.list_departments()
+    members = [{"userId": m["user_id"], "name": m.get("name", ""), "role": m["role"]} for m in ctx.repo.list_members()]
+    interview = {"id": _new_id(), "held_on": held_on, "body": note, "created_by": ctx.user.user_id, "created_at": _now()}
+    ctx.repo.put_interview(interview)
+
+    log = {
+        "id": _new_id(),
+        "sent_at": _now(),
+        "interview_id": interview["id"],
+        "provider": ex.provider,
+        "model": ex.model,
+        "chars": len(note),
+        "sent_by": ctx.user.user_id,
+    }
+    try:
+        raw = ex.extract(note, departments, members)
+    except Exception:
+        logger.exception("AI extraction failed")
+        ctx.repo.put_ai_log({**log, "status": "failed", "items": 0})
+        raise BadGateway()
+    items = ai.sanitize_items(raw, departments, members)
+    ctx.repo.put_ai_log({**log, "status": "ok", "items": len(items)})
+    return {"interviewId": interview["id"], "provider": ex.provider, "model": ex.model, "items": items}
+
+
+def create_ai_drafts(ctx: OrgContext, body: dict) -> list[dict]:
+    """コンサルタントが確認した AI の結果を、担当者が確かめる「AI下書き」として登録する。"""
+    ctx.require("consultant")
+    interview_id = body.get("interviewId")
+    if not interview_id or not ctx.repo.get_interview(str(interview_id)):
+        raise BadRequest("面談メモが見つかりません。")
+    items = body.get("items")
+    if not isinstance(items, list) or not items:
+        raise BadRequest("登録する業務を選んでください。")
+    if len(items) > MAX_DRAFTS:
+        raise BadRequest(f"一度に登録できるのは{MAX_DRAFTS}件までです。")
+
+    prepared = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise BadRequest("業務の形式が正しくありません。")
+        fields = _read_task_fields({**item, "status": "draft"}, partial=False)
+        fields["department_id"] = item.get("departmentId") or None
+        _check_department(ctx, fields["department_id"])
+        assignee = item.get("assigneeId") or None
+        _check_assignee(ctx, assignee)
+        estimated = [f for f in item.get("estimatedFields") or [] if f in ("frequency", "minutes_per_time")]
+        prepared.append((fields, assignee, estimated))
+
+    created = []
+    for fields, assignee, estimated in prepared:
+        task = {
+            "id": _new_id(),
+            **fields,
+            "status": "draft",
+            "assignee_id": assignee,
+            "source": "ai",
+            "estimated_fields": estimated,
+            "interview_id": interview_id,
+            "created_at": _now(),
+            "updated_at": _now(),
+            "created_by": ctx.user.user_id,
+        }
+        ctx.repo.put_task(task)
+        created.append(_task_view(task))
+    return created
+
+
+def list_ai_logs(ctx: OrgContext) -> list[dict]:
+    ctx.require(*MANAGERS)
+    return [
+        {
+            "sentAt": log["sent_at"],
+            "provider": log.get("provider"),
+            "model": log.get("model"),
+            "chars": log.get("chars", 0),
+            "items": log.get("items", 0),
+            "status": log.get("status", "ok"),
+        }
+        for log in ctx.repo.list_ai_logs()
+    ]
