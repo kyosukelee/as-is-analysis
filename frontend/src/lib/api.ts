@@ -84,6 +84,41 @@ export interface AiLog {
   chars: number;
   items: number;
   status: 'ok' | 'failed';
+  kind: 'extract' | 'assess';
+}
+/** お客様の判断:やりたい / 保留 / 対象外 */
+export type Decision = 'want' | 'hold' | 'out';
+/** 自動化候補の評価(コンサル)と判断(責任者) */
+export interface Candidate {
+  taskId: string;
+  reduceHours: number;
+  difficulty: number;
+  proposal: string;
+  cost: number | null;
+  source: 'manual' | 'ai';
+  assessedAt: string | null;
+  decision: Decision | null;
+  decidedByName: string | null;
+  decidedByRole: Role | null;
+  decidedAt: string | null;
+}
+export interface CandidateRow {
+  task: Task;
+  candidate: Candidate | null;
+}
+export interface AssessInput {
+  reduceHours: number;
+  difficulty: number;
+  proposal: string;
+  cost: number | null;
+  fromAi?: boolean;
+}
+/** AI が出した評価の初期値(まだ保存されていない) */
+export interface AssessSuggestion {
+  taskId: string;
+  reduceHours: number;
+  difficulty: number;
+  proposal: string;
 }
 export type TaskInput = Pick<Task, 'name' | 'frequency' | 'minutesPerTime' | 'tools' | 'painTags' | 'memo' | 'status'> & {
   departmentId?: string | null;
@@ -132,6 +167,13 @@ const realApi = {
   createAiDrafts: (id: string, interviewId: string, items: (ExtractItem & { memo: string })[]) =>
     request<Task[]>('POST', `${org(id)}/tasks/ai-drafts`, { interviewId, items }),
   aiLogs: (id: string) => request<AiLog[]>('GET', `${org(id)}/ai-logs`),
+  candidates: (id: string) => request<CandidateRow[]>('GET', `${org(id)}/candidates`),
+  assessCandidate: (id: string, taskId: string, input: AssessInput) =>
+    request<Candidate>('PUT', `${org(id)}/candidates/${taskId}`, input),
+  decideCandidate: (id: string, taskId: string, decision: Decision | null) =>
+    request<Candidate>('PUT', `${org(id)}/candidates/${taskId}/decision`, { decision }),
+  suggestAssessments: (id: string, taskIds: string[]) =>
+    request<{ provider: string; model: string; items: AssessSuggestion[] }>('POST', `${org(id)}/candidates/ai-suggestions`, { taskIds }),
 };
 
 export type Api = typeof realApi;

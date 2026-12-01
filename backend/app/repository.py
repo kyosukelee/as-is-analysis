@@ -10,6 +10,7 @@ API の処理からは DynamoDB を直接呼ばず、必ずここを通す。デ
   業務       PK=ORG#{org}  SK=TASK#{task}     GSI1PK=ORG#{org}#USER#{担当者} GSI1SK=TASK#{task}
   面談メモ   PK=ORG#{org}  SK=INTERVIEW#{日付}#{id}
   AI送信記録 PK=ORG#{org}  SK=AILOG#{日時}#{id}
+  自動化候補 PK=ORG#{org}  SK=CAND#{task}      (業務ごとの評価と、お客様の判断)
 """
 from decimal import Decimal
 
@@ -184,6 +185,27 @@ class OrgRepository:
 
     def delete_task(self, task_id: str) -> None:
         self.table.delete_item(Key={"PK": self.pk, "SK": f"TASK#{task_id}"})
+        self.delete_candidate(task_id)
+
+    # 自動化候補 ----------------------------------------------------------
+    def list_candidates(self) -> list[dict]:
+        items = _query_all(
+            self.table,
+            KeyConditionExpression=Key("PK").eq(self.pk) & Key("SK").begins_with("CAND#"),
+        )
+        return [_strip_keys(it) for it in items]
+
+    def get_candidate(self, task_id: str) -> dict | None:
+        it = self.table.get_item(Key={"PK": self.pk, "SK": f"CAND#{task_id}"}).get("Item")
+        return _strip_keys(it) if it else None
+
+    def put_candidate(self, cand: dict) -> None:
+        self.table.put_item(
+            Item=_to_dynamo({"PK": self.pk, "SK": f"CAND#{cand['task_id']}", "type": "candidate", **cand})
+        )
+
+    def delete_candidate(self, task_id: str) -> None:
+        self.table.delete_item(Key={"PK": self.pk, "SK": f"CAND#{task_id}"})
 
     # 面談メモ ------------------------------------------------------------
     def put_interview(self, interview: dict) -> None:

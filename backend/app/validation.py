@@ -9,6 +9,7 @@ TOOLS = ["excel", "paper", "phone", "mail", "soft", "other"]
 PAIN_TAGS = ["copy", "stamp", "solo", "wait", "search", "sum"]
 ROLES = ["consultant", "owner", "staff"]
 STATUSES = ["draft", "confirmed"]
+DECISIONS = ["want", "hold", "out"]  # やりたい / 保留 / 対象外
 DEFAULT_DEPARTMENTS = ["経理", "総務", "人事", "営業", "購買", "在庫・物流", "現場業務"]
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")

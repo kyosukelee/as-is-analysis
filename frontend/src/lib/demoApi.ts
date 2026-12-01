@@ -1,6 +1,6 @@
 // デモ版の模擬 API。本番のバックエンド(backend/app/services.py)と同じ役割ごとの権限で動き、
 // データはこのブラウザのメモリの中だけに置く(再読み込みで見本データに戻る)。
-import type { AiLog, Api, Department, ExtractItem, Frequency, Member, Org, Role, Task, TaskInput } from './api';
+import type { AiLog, Api, AssessSuggestion, Candidate, Department, ExtractItem, Frequency, Member, Org, Role, Task, TaskInput } from './api';
 import { ApiError } from './errors';
 
 const PER_MONTH: Record<Frequency, number> = { d: 20, w: 4, m: 1, y: 0.25 };
@@ -105,10 +105,36 @@ const tasks: Record<string, StoredTask[]> = {
   ],
 };
 
+// 第3段階:評価(コンサル)とお客様の判断(責任者)の見本。3件は「評価がまだ」のまま残し、AIの評価を試せるようにする
+type StoredCandidate = Omit<Candidate, 'taskId'>;
+const candidates: Record<string, Record<string, StoredCandidate>> = { [ORG_ID]: {} };
+const seedCand = (taskName: string, reduceHours: number, difficulty: number, proposal: string, cost: number | null, decision: Candidate['decision'] = null) => {
+  const t = tasks[ORG_ID].find((x) => x.name === taskName)!;
+  const at = new Date(Date.now() - 30 * 60_000).toISOString();
+  candidates[ORG_ID][t.id] = {
+    reduceHours,
+    difficulty,
+    proposal,
+    cost,
+    source: 'ai',
+    assessedAt: at,
+    decision,
+    decidedByName: decision ? '田中 一郎' : null,
+    decidedByRole: decision ? 'owner' : null,
+    decidedAt: decision ? at : null,
+  };
+};
+seedCand('月次の売上集計', 5, 2, '会計ソフトのデータを自動で集計し、グラフ付きの月報にする。', 50000, 'want');
+seedCand('受注の入力(FAXの転記)', 7, 4, 'FAXの注文書をAIで読み取り、受注データに取り込む。', 300000, 'want');
+seedCand('請求書の発行', 2.5, 2, '受注データから請求書を自動で作り、承認もアプリで回す。', 30000, 'hold');
+seedCand('在庫数の確認', 4.5, 4, 'バーコードで入出庫を記録し、在庫を自動で数える。', 500000);
+seedCand('経費精算のチェック', 2, 3, 'スマホで領収書を撮って申請し、承認をアプリで回す。', 100000);
+seedCand('日報の集計', 1.5, 1, '日報をフォーム入力に変え、自動で一覧にする。', 0);
+
 export const DEMO_PERSONAS: DemoPersona[] = [
   { userId: 'u-yamada', label: '担当者として試す', description: '山田 花子(経理)。スマホで自分の業務を入力する立場' },
-  { userId: 'u-tanaka', label: '責任者として試す', description: '田中 一郎(総務)。自社の全員の業務を見て、担当者を招待できる立場' },
-  { userId: 'u-consultant', label: 'コンサルタントとして試す', description: '複数の顧客企業を担当し、業務一覧や設定を扱う立場' },
+  { userId: 'u-tanaka', label: '責任者として試す', description: '田中 一郎(総務)。自社の全員の業務を見て、自動化の候補ごとに「やりたい・保留・対象外」を決める立場' },
+  { userId: 'u-consultant', label: 'コンサルタントとして試す', description: '複数の顧客企業を担当し、面談メモの取り込みや、自動化の評価・効果試算を扱う立場' },
 ];
 
 // ---- AI 抽出の代わり(デモは AI を呼ばず、決まった規則でメモを読む) ------------
@@ -157,6 +183,25 @@ function demoExtract(note: string, orgId: string): ExtractItem[] {
   });
 }
 
+// AI 評価の代わり(デモは AI を呼ばず、困っていること・道具から決まった規則で評価する)
+const PROPOSALS: [string, string][] = [
+  ['phone', 'FAXや電話の注文をWebフォームやAIの読み取りで受け、手での入力をなくす。'],
+  ['copy', '元のデータから自動で取り込み、手での転記をなくす。'],
+  ['sum', '集計をExcelの関数や集計ツールで自動にする。'],
+  ['stamp', '申請と承認をスマホやPCで完結させ、紙と押印をなくす。'],
+  ['wait', '確認の流れをアプリにして、待ち時間と止まっている場所を見えるようにする。'],
+  ['search', '資料の置き場所と名前の付け方を決め、すぐ探せるようにする。'],
+  ['solo', '手順を記録して共有し、誰でもできるようにする。'],
+];
+function demoAssess(t: StoredTask): AssessSuggestion {
+  const monthly = (t.minutesPerTime * PER_MONTH[t.frequency]) / 60;
+  const has = (x: string) => t.painTags.includes(x) || t.tools.includes(x);
+  const rate = has('copy') || has('sum') ? 0.6 : t.painTags.length ? 0.4 : 0.25;
+  const difficulty = has('phone') ? 4 : has('paper') || has('stamp') ? 3 : 2;
+  const proposal = PROPOSALS.find(([k]) => has(k))?.[1] ?? '作業の手順を見直し、まとめて処理する。';
+  return { taskId: t.id, reduceHours: Math.min(monthly, Math.round(monthly * rate * 2) / 2), difficulty, proposal };
+}
+
 // ---- ログイン中の利用者 -----------------------------------------------------
 let currentUserId: string | null = null;
 export const demoSignIn = (userId: string) => {
@@ -200,6 +245,14 @@ function checkTask(input: Partial<TaskInput>) {
   if ('minutesPerTime' in input && !(input.minutesPerTime! >= 5 && input.minutesPerTime! <= 2400)) {
     throw new ApiError('minutesPerTime は5〜2400の範囲で指定してください。', 400);
   }
+}
+
+function confirmedTask(orgId: string, taskId: string, ...roles: Role[]) {
+  context(orgId).require(...roles);
+  const t = tasks[orgId].find((x) => x.id === taskId);
+  if (!t) throw new ApiError('業務が見つかりません。', 404);
+  if (t.status !== 'confirmed') throw new ApiError('担当者が確定していない業務は評価できません。', 400);
+  return t;
 }
 
 // 本番の API と同じ形にそろえる
@@ -334,7 +387,7 @@ export const demoApi: Api = {
     const items = demoExtract(note, id);
     const interviewId = newId();
     interviews.add(interviewId);
-    (aiLogs[id] ??= []).unshift({ sentAt: now(), provider: 'demo', model: 'デモ用の簡易ルール', chars: note.trim().length, items: items.length, status: 'ok' });
+    (aiLogs[id] ??= []).unshift({ sentAt: now(), provider: 'demo', model: 'デモ用の簡易ルール', chars: note.trim().length, items: items.length, status: 'ok', kind: 'extract' });
     return { interviewId, provider: 'demo', model: 'デモ用の簡易ルール', items };
   },
   async createAiDrafts(id, interviewId, items) {
@@ -370,9 +423,69 @@ export const demoApi: Api = {
     context(id).require('consultant', 'owner');
     return clone(aiLogs[id] ?? []);
   },
+  async candidates(id) {
+    await wait();
+    context(id).require('consultant', 'owner');
+    const cands = (candidates[id] ??= {});
+    return tasks[id]
+      .filter((t) => t.status === 'confirmed')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((t) => ({ task: taskView(t), candidate: cands[t.id] ? { taskId: t.id, ...clone(cands[t.id]) } : null }));
+  },
+  async assessCandidate(id, taskId, input) {
+    await wait();
+    const t = confirmedTask(id, taskId, 'consultant');
+    const monthly = (t.minutesPerTime * PER_MONTH[t.frequency]) / 60;
+    if (!(input.reduceHours >= 0 && input.reduceHours <= monthly + 1e-9)) {
+      throw new ApiError(`減らせる時間は、今の手間(月${monthly}時間)以下にしてください。`, 400);
+    }
+    if (!Number.isInteger(input.difficulty) || input.difficulty < 1 || input.difficulty > 5) {
+      throw new ApiError('difficulty は1〜5の整数で指定してください。', 400);
+    }
+    const cands = (candidates[id] ??= {});
+    const prev = cands[taskId];
+    cands[taskId] = {
+      reduceHours: input.reduceHours,
+      difficulty: input.difficulty,
+      proposal: input.proposal.trim(),
+      cost: input.cost,
+      source: input.fromAi ? 'ai' : 'manual',
+      assessedAt: now(),
+      decision: prev?.decision ?? null,
+      decidedByName: prev?.decidedByName ?? null,
+      decidedByRole: prev?.decidedByRole ?? null,
+      decidedAt: prev?.decidedAt ?? null,
+    };
+    return { taskId, ...clone(cands[taskId]) };
+  },
+  async decideCandidate(id, taskId, decision) {
+    await wait();
+    confirmedTask(id, taskId, 'consultant', 'owner');
+    const ctx = context(id);
+    const c = candidates[id]?.[taskId];
+    if (!c) throw new ApiError('先に、コンサルタントが減らせる時間と難しさを評価してください。', 400);
+    Object.assign(
+      c,
+      decision
+        ? { decision, decidedByName: ctx.member.name, decidedByRole: ctx.member.role, decidedAt: now() }
+        : { decision: null, decidedByName: null, decidedByRole: null, decidedAt: null },
+    );
+    return { taskId, ...clone(c) };
+  },
+  async suggestAssessments(id, taskIds) {
+    await wait();
+    if (!taskIds.length) throw new ApiError('評価する業務を選んでください。', 400);
+    if (taskIds.length > 30) throw new ApiError('一度にAIへ送れるのは30件までです。', 400);
+    const list = taskIds.map((tid) => confirmedTask(id, tid, 'consultant'));
+    const items = list.map(demoAssess);
+    const chars = JSON.stringify(list.map((t) => [t.name, t.frequency, t.minutesPerTime, t.tools, t.painTags])).length;
+    (aiLogs[id] ??= []).unshift({ sentAt: now(), provider: 'demo', model: 'デモ用の簡易ルール', chars, items: items.length, status: 'ok', kind: 'assess' });
+    return { provider: 'demo', model: 'デモ用の簡易ルール', items };
+  },
   async deleteTask(id, taskId) {
     await wait();
     findTask(id, taskId);
     tasks[id] = tasks[id].filter((x) => x.id !== taskId);
+    delete candidates[id]?.[taskId];
   },
 };

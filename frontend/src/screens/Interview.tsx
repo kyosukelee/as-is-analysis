@@ -260,14 +260,15 @@ export default function Interview({ data, onChanged }: { data: OrgData; onChange
           <p className="empty card">まだ送信していません。</p>
         ) : (
           <div className="table-wrap">
-            <table style={{ minWidth: 640 }}>
+            <table style={{ minWidth: 720 }}>
               <thead>
-                <tr><th>日時</th><th>送り先</th><th>文字数</th><th>抜き出した件数</th><th>結果</th></tr>
+                <tr><th>日時</th><th>内容</th><th>送り先</th><th>文字数</th><th>件数</th><th>結果</th></tr>
               </thead>
               <tbody>
                 {logs.map((l, i) => (
                   <tr key={i}>
                     <td>{new Date(l.sentAt).toLocaleString('ja-JP')}</td>
+                    <td>{l.kind === 'assess' ? '優先順位の評価' : '面談メモの抽出'}</td>
                     <td>{l.model}</td>
                     <td>{l.chars.toLocaleString()}</td>
                     <td>{l.items}件</td>

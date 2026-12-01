@@ -361,6 +361,7 @@ def extract_from_interview(settings: Settings, ctx: OrgContext, body: dict) -> d
         "model": ex.model,
         "chars": len(note),
         "sent_by": ctx.user.user_id,
+        "kind": "extract",
     }
     try:
         raw = ex.extract(note, departments, members)
@@ -426,6 +427,133 @@ def list_ai_logs(ctx: OrgContext) -> list[dict]:
             "chars": log.get("chars", 0),
             "items": log.get("items", 0),
             "status": log.get("status", "ok"),
+            "kind": log.get("kind", "extract"),
         }
         for log in ctx.repo.list_ai_logs()
     ]
+
+
+# 自動化の優先順位・効果試算・お客様の判断(第3段階) ----------------------------
+# 区分・年間効果・おすすめ順は保存せず、画面で毎回計算する(設計書「計算ロジック」)。
+MAX_COST = 100_000_000
+
+
+def _candidate_view(c: dict) -> dict:
+    return {
+        "taskId": c["task_id"],
+        "reduceHours": c.get("reduce_hours"),
+        "difficulty": c.get("difficulty"),
+        "proposal": c.get("proposal") or "",
+        "cost": c.get("cost"),
+        "source": c.get("source", "manual"),
+        "assessedAt": c.get("assessed_at"),
+        "decision": c.get("decision"),
+        "decidedByName": c.get("decided_by_name"),
+        "decidedByRole": c.get("decided_by_role"),
+        "decidedAt": c.get("decided_at"),
+    }
+
+
+def list_candidates(ctx: OrgContext) -> list[dict]:
+    """確定済みの業務すべてと、その評価・判断(未評価なら candidate は null)。"""
+    ctx.require(*MANAGERS)
+    cands = {c["task_id"]: c for c in ctx.repo.list_candidates()}
+    tasks = [t for t in ctx.repo.list_tasks() if t.get("status", "confirmed") == "confirmed"]
+    tasks.sort(key=lambda t: t.get("created_at") or "")
+    return [
+        {"task": _task_view(t), "candidate": _candidate_view(cands[t["id"]]) if t["id"] in cands else None}
+        for t in tasks
+    ]
+
+
+def _load_confirmed_task(ctx: OrgContext, task_id: str) -> dict:
+    task = ctx.repo.get_task(task_id)
+    if not task:
+        raise NotFound("業務が見つかりません。")
+    if task.get("status", "confirmed") != "confirmed":
+        raise BadRequest("担当者が確定していない業務は評価できません。")
+    return task
+
+
+def assess_candidate(ctx: OrgContext, task_id: str, body: dict) -> dict:
+    """減らせる時間・難しさ・改善案・導入費用を、コンサルタントが確定する。"""
+    ctx.require("consultant")
+    task = _load_confirmed_task(ctx, task_id)
+    monthly_hours = v.monthly_minutes(task) / 60
+    reduce = v.number(body, "reduceHours", lo=0, hi=10000)
+    if reduce > monthly_hours + 1e-9:
+        raise BadRequest(f"減らせる時間は、今の手間(月{monthly_hours:g}時間)以下にしてください。")
+    cand = ctx.repo.get_candidate(task_id) or {"task_id": task_id}
+    cand.update(
+        {
+            "reduce_hours": reduce,
+            "difficulty": v.number(body, "difficulty", lo=1, hi=5, integer=True),
+            "proposal": v.text(body, "proposal", required=False, max_len=500) or "",
+            "cost": v.number(body, "cost", lo=0, hi=MAX_COST, integer=True, required=False),
+            "source": "ai" if body.get("fromAi") is True else "manual",
+            "assessed_by": ctx.user.user_id,
+            "assessed_at": _now(),
+        }
+    )
+    ctx.repo.put_candidate(cand)
+    return _candidate_view(cand)
+
+
+def decide_candidate(ctx: OrgContext, task_id: str, body: dict) -> dict:
+    """お客様の判断(やりたい/保留/対象外)。選んだ人と日時を残す。null で未回答に戻す。"""
+    ctx.require(*MANAGERS)
+    _load_confirmed_task(ctx, task_id)
+    cand = ctx.repo.get_candidate(task_id)
+    if not cand:
+        raise BadRequest("先に、コンサルタントが減らせる時間と難しさを評価してください。")
+    decision = v.choice(body, "decision", v.DECISIONS, required=False)
+    if decision is None:
+        for k in ("decision", "decided_by", "decided_by_name", "decided_by_role", "decided_at"):
+            cand.pop(k, None)
+    else:
+        cand.update(
+            {
+                "decision": decision,
+                "decided_by": ctx.user.user_id,
+                "decided_by_name": ctx.member.get("name") or ctx.user.email,
+                "decided_by_role": ctx.role,
+                "decided_at": _now(),
+            }
+        )
+    ctx.repo.put_candidate(cand)
+    return _candidate_view(cand)
+
+
+def suggest_assessments(settings: Settings, ctx: OrgContext, body: dict) -> dict:
+    """AI に評価の初期値を提案させる。保存はせず、コンサルタントが確かめてから assess_candidate で確定する。"""
+    ctx.require("consultant")
+    ids = body.get("taskIds")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+        raise BadRequest("評価する業務を選んでください。")
+    if len(set(ids)) > ai.MAX_ASSESS:
+        raise BadRequest(f"一度にAIへ送れるのは{ai.MAX_ASSESS}件までです。")
+    tasks = [_load_confirmed_task(ctx, i) for i in dict.fromkeys(ids)]
+    ex = ai.extractor(settings)
+    if ex is None:
+        raise ServiceUnavailable()
+
+    dept_names = {d["id"]: d["name"] for d in ctx.repo.list_departments()}
+    payload = ai.assess_payload(tasks, dept_names)
+    log = {
+        "id": _new_id(),
+        "sent_at": _now(),
+        "provider": ex.provider,
+        "model": ex.model,
+        "chars": len(ai.assess_message(payload)),
+        "sent_by": ctx.user.user_id,
+        "kind": "assess",
+    }
+    try:
+        raw = ex.assess(payload)
+    except Exception:
+        logger.exception("AI assessment failed")
+        ctx.repo.put_ai_log({**log, "status": "failed", "items": 0})
+        raise BadGateway()
+    items = ai.sanitize_assessments(raw, tasks)
+    ctx.repo.put_ai_log({**log, "status": "ok", "items": len(items)})
+    return {"provider": ex.provider, "model": ex.model, "items": items}
