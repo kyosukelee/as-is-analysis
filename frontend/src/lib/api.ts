@@ -113,6 +113,39 @@ export interface AssessInput {
   cost: number | null;
   fromAi?: boolean;
 }
+/** 優先順位の区分:すぐやる / 計画して取り組む / ついでにやる / 見送り候補 */
+export type ZoneId = 'now' | 'plan' | 'side' | 'skip';
+/** 提案書に載せる業務(保存した時点の数値を持つ) */
+export interface ProposalItem {
+  taskId: string;
+  name: string;
+  department: string;
+  monthlyHours: number;
+  reduceHours: number;
+  difficulty: number;
+  zone: ZoneId;
+  proposal: string;
+  cost: number | null;
+}
+export interface ProposalDoc {
+  title: string;
+  recipient: string;
+  author: string;
+  issuedOn: string;
+  hourlyRate: number;
+  intro: string;
+  current: string;
+  plan: string;
+  closing: string;
+  items: ProposalItem[];
+}
+export interface ProposalSummary {
+  version: number;
+  title: string;
+  createdAt: string;
+  createdByName: string;
+}
+export type Proposal = ProposalDoc & ProposalSummary;
 /** AI が出した評価の初期値(まだ保存されていない) */
 export interface AssessSuggestion {
   taskId: string;
@@ -172,6 +205,9 @@ const realApi = {
     request<Candidate>('PUT', `${org(id)}/candidates/${taskId}`, input),
   decideCandidate: (id: string, taskId: string, decision: Decision | null) =>
     request<Candidate>('PUT', `${org(id)}/candidates/${taskId}/decision`, { decision }),
+  proposals: (id: string) => request<ProposalSummary[]>('GET', `${org(id)}/proposals`),
+  proposal: (id: string, version: number) => request<Proposal>('GET', `${org(id)}/proposals/${version}`),
+  saveProposal: (id: string, doc: ProposalDoc) => request<Proposal>('POST', `${org(id)}/proposals`, doc),
   suggestAssessments: (id: string, taskIds: string[]) =>
     request<{ provider: string; model: string; items: AssessSuggestion[] }>('POST', `${org(id)}/candidates/ai-suggestions`, { taskIds }),
 };

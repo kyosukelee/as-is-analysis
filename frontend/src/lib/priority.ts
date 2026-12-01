@@ -1,7 +1,7 @@
 // 優先順位と効果の計算(設計書「計算ロジック」)。保存はせず、画面を開くたびに計算する。
-import type { Candidate, CandidateRow, Decision, Org } from './api';
+import type { Candidate, CandidateRow, Decision, Org, ZoneId } from './api';
 
-export type Zone = 'now' | 'plan' | 'side' | 'skip';
+export type Zone = ZoneId;
 export const ZONES: Record<Zone, { label: string; note: string }> = {
   now: { label: 'すぐやる', note: '効果が大きく、導入が易しい' },
   plan: { label: '計画して取り組む', note: '効果は大きいが、導入に手間がかかる' },

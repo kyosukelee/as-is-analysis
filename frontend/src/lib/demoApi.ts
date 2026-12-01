@@ -1,6 +1,6 @@
 // デモ版の模擬 API。本番のバックエンド(backend/app/services.py)と同じ役割ごとの権限で動き、
 // データはこのブラウザのメモリの中だけに置く(再読み込みで見本データに戻る)。
-import type { AiLog, Api, AssessSuggestion, Candidate, Department, ExtractItem, Frequency, Member, Org, Role, Task, TaskInput } from './api';
+import type { AiLog, Api, AssessSuggestion, Candidate, Department, ExtractItem, Frequency, Member, Org, Proposal, Role, Task, TaskInput } from './api';
 import { ApiError } from './errors';
 
 const PER_MONTH: Record<Frequency, number> = { d: 20, w: 4, m: 1, y: 0.25 };
@@ -130,6 +130,9 @@ seedCand('請求書の発行', 2.5, 2, '受注データから請求書を自動�
 seedCand('在庫数の確認', 4.5, 4, 'バーコードで入出庫を記録し、在庫を自動で数える。', 500000);
 seedCand('経費精算のチェック', 2, 3, 'スマホで領収書を撮って申請し、承認をアプリで回す。', 100000);
 seedCand('日報の集計', 1.5, 1, '日報をフォーム入力に変え、自動で一覧にする。', 0);
+
+// 第4段階:保存した提案書の版
+const proposals: Record<string, Proposal[]> = { [ORG_ID]: [] };
 
 export const DEMO_PERSONAS: DemoPersona[] = [
   { userId: 'u-yamada', label: '担当者として試す', description: '山田 花子(経理)。スマホで自分の業務を入力する立場' },
@@ -471,6 +474,36 @@ export const demoApi: Api = {
         : { decision: null, decidedByName: null, decidedByRole: null, decidedAt: null },
     );
     return { taskId, ...clone(c) };
+  },
+  async proposals(id) {
+    await wait();
+    context(id).require('consultant', 'owner');
+    return [...(proposals[id] ?? [])]
+      .sort((a, b) => b.version - a.version)
+      .map(({ version, title, createdAt, createdByName }) => ({ version, title, createdAt, createdByName }));
+  },
+  async proposal(id, version) {
+    await wait();
+    context(id).require('consultant', 'owner');
+    const p = (proposals[id] ?? []).find((x) => x.version === version);
+    if (!p) throw new ApiError('提案書が見つかりません。', 404);
+    return clone(p);
+  },
+  async saveProposal(id, doc) {
+    await wait();
+    const ctx = context(id);
+    ctx.require('consultant');
+    if (!doc.items.length) throw new ApiError('提案書に載せる業務がありません。', 400);
+    if (!doc.title.trim() || !doc.recipient.trim()) throw new ApiError('表題と宛名を入力してください。', 400);
+    const list = (proposals[id] ??= []);
+    const saved: Proposal = {
+      ...clone(doc),
+      version: list.reduce((m, p) => Math.max(m, p.version), 0) + 1,
+      createdAt: now(),
+      createdByName: ctx.member.name,
+    };
+    list.push(saved);
+    return clone(saved);
   },
   async suggestAssessments(id, taskIds) {
     await wait();

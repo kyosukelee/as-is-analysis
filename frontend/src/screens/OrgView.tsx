@@ -8,25 +8,27 @@ import Interview from './Interview';
 import Members from './Members';
 import MyTasks from './MyTasks';
 import Priority from './Priority';
+import Proposal from './Proposal';
 import Settings from './Settings';
 import TaskForm from './TaskForm';
 import { Brand, ErrorNotice, errorText } from './parts';
 
-type Tab = 'mine' | 'all' | 'interview' | 'priority' | 'effect' | 'members' | 'departments' | 'settings';
+type Tab = 'mine' | 'all' | 'interview' | 'priority' | 'effect' | 'proposal' | 'members' | 'departments' | 'settings';
 const TAB_LABELS: Record<Tab, string> = {
   mine: 'わたしの業務',
   all: '業務一覧',
   interview: '面談メモ(AI)',
   priority: '優先順位',
   effect: '効果試算',
+  proposal: '提案書',
   members: 'メンバー',
   departments: '部門',
   settings: '設定',
 };
 const TABS_BY_ROLE = {
   staff: ['mine'],
-  owner: ['mine', 'all', 'priority', 'effect', 'members', 'departments'],
-  consultant: ['all', 'interview', 'priority', 'effect', 'members', 'departments', 'settings'],
+  owner: ['mine', 'all', 'priority', 'effect', 'proposal', 'members', 'departments'],
+  consultant: ['all', 'interview', 'priority', 'effect', 'proposal', 'members', 'departments', 'settings'],
 } as const satisfies Record<Membership['role'], readonly Tab[]>;
 
 export interface OrgData {
@@ -122,6 +124,7 @@ export default function OrgView({
       {data && tab === 'interview' && <Interview data={data} onChanged={load} />}
       {data && tab === 'priority' && <Priority data={data} role={membership.role} />}
       {data && tab === 'effect' && <Effect data={data} role={membership.role} />}
+      {data && tab === 'proposal' && <Proposal data={data} role={membership.role} me={me} />}
       {data && tab === 'members' && <Members membership={membership} data={data} onChanged={load} />}
       {data && tab === 'departments' && <Departments membership={membership} data={data} onChanged={load} />}
       {data && tab === 'settings' && <Settings data={data} onChanged={load} />}

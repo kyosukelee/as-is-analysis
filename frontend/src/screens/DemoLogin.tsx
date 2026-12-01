@@ -6,6 +6,7 @@ export function DemoBanner() {
   return (
     <div
       role="note"
+      className="no-print"
       style={{
         background: '#1d2125',
         color: '#fff',

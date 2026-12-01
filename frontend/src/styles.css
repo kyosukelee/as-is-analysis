@@ -109,3 +109,51 @@ tr:last-child td { border-bottom: 0; }
 .empty { padding: 28px 16px; text-align: center; color: var(--sub); font-size: 14px; }
 .center { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---- 提案書(第4段階) ---- */
+.print-doc {
+  background: #fff;
+  color: #1d2125;
+  width: 100%;
+  max-width: 210mm;
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 18mm 16mm;
+  border: 1px solid var(--line, #dadcd7);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+  font-size: 14px;
+  line-height: 1.8;
+}
+.doc-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
+.doc-meta { display: flex; justify-content: flex-end; font-size: 13px; color: #3b4148; }
+.doc-recipient { margin: 0; font-size: 16px; font-weight: 700; border-bottom: 1px solid #1d2125; padding-bottom: 4px; align-self: flex-start; min-width: 50%; }
+.doc-title { margin: 22px 0 10px; font-size: 24px; font-weight: 700; text-align: center; letter-spacing: 0.08em; width: 100%; }
+.doc-h { break-after: avoid; page-break-after: avoid; font-size: 16px; font-weight: 700; margin: 22px 0 8px; padding: 2px 0 2px 10px; border-left: 4px solid var(--accent, #0e6655); }
+.doc-text { margin: 0; white-space: pre-wrap; }
+.doc-item { border: 1px solid #dadcd7; border-radius: 8px; padding: 10px 14px; margin: 0 0 10px; break-inside: avoid; }
+.doc-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 15px; }
+.doc-chip { font-size: 12px; padding: 1px 8px; border-radius: 6px; background: #e3f1ed; color: #0a4d40; font-weight: 700; }
+.doc-sub { font-size: 12px; color: #555b61; }
+.doc-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 16px; margin: 0 0 8px; }
+.doc-figures dt { font-size: 11px; color: #555b61; }
+.doc-figures dd { margin: 0; font-size: 14px; }
+.doc-proposal { display: flex; flex-direction: column; gap: 2px; background: #fafaf8; border-radius: 6px; padding: 8px 10px; }
+.doc-totals { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 0; table-layout: fixed; break-inside: avoid; border-top: 1px solid #c9ccc6; border-left: 1px solid #c9ccc6; }
+.doc-keep { break-inside: avoid; }
+.doc-totals th, .doc-totals td, .doc-totals tr:last-child td { border: 0; border-right: 1px solid #c9ccc6; border-bottom: 1px solid #c9ccc6; padding: 6px 12px; font-size: 14px; text-align: left; white-space: normal; }
+.doc-totals th { width: 30%; background: #fafaf8; font-weight: 500; color: #3b4148; }
+.doc-note { font-size: 12px; color: #555b61; margin: 6px 0 0; }
+.doc-input { font: inherit; color: inherit; border: 1px dashed #9aa0a6; border-radius: 6px; padding: 4px 8px; background: #fffdf5; box-sizing: border-box; }
+.doc-input:focus { outline: 3px solid var(--focus, #2b6cb0); outline-offset: 1px; border-style: solid; }
+.doc-area { width: 100%; resize: vertical; line-height: 1.8; display: block; }
+input.doc-title { display: block; font-size: 22px; font-weight: 700; text-align: center; margin: 16px 0 8px; }
+input.doc-recipient { font-size: 16px; font-weight: 700; }
+
+@media print {
+  @page { size: A4; margin: 14mm 12mm; }
+  html, body { background: #fff !important; }
+  .no-print, .topbar, .tabs { display: none !important; }
+  .proposal-page { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  .print-doc { border: 0; box-shadow: none; padding: 0; max-width: none; }
+  .doc-chip, .doc-proposal, .doc-totals th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

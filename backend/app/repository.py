@@ -11,6 +11,7 @@ API の処理からは DynamoDB を直接呼ばず、必ずここを通す。デ
   面談メモ   PK=ORG#{org}  SK=INTERVIEW#{日付}#{id}
   AI送信記録 PK=ORG#{org}  SK=AILOG#{日時}#{id}
   自動化候補 PK=ORG#{org}  SK=CAND#{task}      (業務ごとの評価と、お客様の判断)
+  提案書     PK=ORG#{org}  SK=PROPOSAL#{版:4桁}  (保存した版ごとの本文)
 """
 from decimal import Decimal
 
@@ -186,6 +187,32 @@ class OrgRepository:
     def delete_task(self, task_id: str) -> None:
         self.table.delete_item(Key={"PK": self.pk, "SK": f"TASK#{task_id}"})
         self.delete_candidate(task_id)
+
+    # 提案書 --------------------------------------------------------------
+    def list_proposals(self) -> list[dict]:
+        """版の一覧(本文は読まない)。新しい版が先。"""
+        items = _query_all(
+            self.table,
+            KeyConditionExpression=Key("PK").eq(self.pk) & Key("SK").begins_with("PROPOSAL#"),
+            ProjectionExpression="version, title, created_at, created_by_name",
+            ScanIndexForward=False,
+        )
+        return [_plain(it) for it in items]
+
+    def get_proposal(self, version: int) -> dict | None:
+        it = self.table.get_item(Key={"PK": self.pk, "SK": f"PROPOSAL#{version:04d}"}).get("Item")
+        return _strip_keys(it) if it else None
+
+    def add_proposal(self, proposal: dict) -> bool:
+        """新しい版として書く。同じ版がすでにあれば False(同時に保存したとき)。"""
+        try:
+            self.table.put_item(
+                Item=_to_dynamo({"PK": self.pk, "SK": f"PROPOSAL#{proposal['version']:04d}", "type": "proposal", **proposal}),
+                ConditionExpression="attribute_not_exists(SK)",
+            )
+            return True
+        except self.table.meta.client.exceptions.ConditionalCheckFailedException:
+            return False
 
     # 自動化候補 ----------------------------------------------------------
     def list_candidates(self) -> list[dict]:

@@ -27,7 +27,7 @@ def test_assess_and_decide(aws):
     status, rows = call("GET", f"/orgs/{org_id}/candidates", "c1")
     assert status == 200
     # 下書きの業務は候補に入らない。未評価の候補は candidate が null
-    assert [r["task"]["name"] for r in rows] == ["請求書の発行", "入金の確認"]
+    assert sorted(r["task"]["name"] for r in rows) == ["入金の確認", "請求書の発行"]
     assert all(r["candidate"] is None for r in rows)
 
     body = {"reduceHours": 2.5, "difficulty": 2, "proposal": "受注データから請求書を自動で作る", "cost": 120000}
@@ -50,7 +50,8 @@ def test_assess_and_decide(aws):
     assert cand["decision"] is None and cand["decidedByName"] is None
 
     _, rows = call("GET", f"/orgs/{org_id}/candidates", owner)
-    assert rows[0]["candidate"]["reduceHours"] == 3 and rows[1]["candidate"] is None
+    by_name = {r["task"]["name"]: r["candidate"] for r in rows}
+    assert by_name["請求書の発行"]["reduceHours"] == 3 and by_name["入金の確認"] is None
 
     # 業務を消すと、評価も消える
     assert call("DELETE", f"/orgs/{org_id}/tasks/{t1['id']}", "c1")[0] == 204

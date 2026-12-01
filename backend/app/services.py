@@ -459,7 +459,7 @@ def list_candidates(ctx: OrgContext) -> list[dict]:
     ctx.require(*MANAGERS)
     cands = {c["task_id"]: c for c in ctx.repo.list_candidates()}
     tasks = [t for t in ctx.repo.list_tasks() if t.get("status", "confirmed") == "confirmed"]
-    tasks.sort(key=lambda t: t.get("created_at") or "")
+    tasks.sort(key=lambda t: (t.get("created_at") or "", t["name"]))  # 同じ秒に作った業務も順番を固定する
     return [
         {"task": _task_view(t), "candidate": _candidate_view(cands[t["id"]]) if t["id"] in cands else None}
         for t in tasks
@@ -557,3 +557,106 @@ def suggest_assessments(settings: Settings, ctx: OrgContext, body: dict) -> dict
     items = ai.sanitize_assessments(raw, tasks)
     ctx.repo.put_ai_log({**log, "status": "ok", "items": len(items)})
     return {"provider": ex.provider, "model": ex.model, "items": items}
+
+
+# 提案書(第4段階) ------------------------------------------------------------
+# 「やりたい」の業務をもとに画面で下書きを作り、コンサルタントが文面を直して版として保存する。
+# 保存した版は、その時点の対象業務と数値を持つので、あとで評価を直しても過去の版は変わらない。
+# PDF は、画面の印刷用レイアウトからブラウザの「PDFに保存」で作る(設計書「提案書出力」)。
+MAX_PROPOSAL_ITEMS = 50
+TEXT_FIELDS = {"intro": 3000, "current": 3000, "plan": 3000, "closing": 2000}
+ZONES = ["now", "plan", "side", "skip"]
+
+
+def _proposal_item(raw) -> dict:
+    if not isinstance(raw, dict):
+        raise BadRequest("items の形が正しくありません。")
+    return {
+        "task_id": v.text(raw, "taskId", max_len=64),
+        "name": v.text(raw, "name", max_len=100),
+        "department": v.text(raw, "department", required=False, max_len=50) or "",
+        "monthly_hours": v.number(raw, "monthlyHours", lo=0, hi=10000),
+        "reduce_hours": v.number(raw, "reduceHours", lo=0, hi=10000),
+        "difficulty": v.number(raw, "difficulty", lo=1, hi=5, integer=True),
+        "zone": v.choice(raw, "zone", ZONES),
+        "proposal": v.text(raw, "proposal", required=False, max_len=500) or "",
+        "cost": v.number(raw, "cost", lo=0, hi=MAX_COST, integer=True, required=False),
+    }
+
+
+def _proposal_view(p: dict, full: bool = True) -> dict:
+    view = {
+        "version": p["version"],
+        "title": p.get("title", ""),
+        "createdAt": p.get("created_at"),
+        "createdByName": p.get("created_by_name"),
+    }
+    if full:
+        view.update(
+            {
+                "recipient": p.get("recipient", ""),
+                "author": p.get("author", ""),
+                "issuedOn": p.get("issued_on"),
+                "hourlyRate": p.get("hourly_rate"),
+                **{k: p.get(k, "") for k in TEXT_FIELDS},
+                "items": [
+                    {
+                        "taskId": it["task_id"],
+                        "name": it["name"],
+                        "department": it.get("department", ""),
+                        "monthlyHours": it["monthly_hours"],
+                        "reduceHours": it["reduce_hours"],
+                        "difficulty": it["difficulty"],
+                        "zone": it["zone"],
+                        "proposal": it.get("proposal", ""),
+                        "cost": it.get("cost"),
+                    }
+                    for it in p.get("items", [])
+                ],
+            }
+        )
+    return view
+
+
+def list_proposals(ctx: OrgContext) -> list[dict]:
+    ctx.require(*MANAGERS)
+    return [_proposal_view(p, full=False) for p in ctx.repo.list_proposals()]
+
+
+def get_proposal(ctx: OrgContext, version: str) -> dict:
+    ctx.require(*MANAGERS)
+    p = ctx.repo.get_proposal(int(version))
+    if not p:
+        raise NotFound("提案書が見つかりません。")
+    return _proposal_view(p)
+
+
+def save_proposal(ctx: OrgContext, body: dict) -> dict:
+    """コンサルタントが、直した提案書を新しい版として保存する。"""
+    ctx.require("consultant")
+    items = body.get("items")
+    if not isinstance(items, list) or not items:
+        raise BadRequest("提案書に載せる業務がありません。")
+    if len(items) > MAX_PROPOSAL_ITEMS:
+        raise BadRequest(f"提案書に載せられる業務は{MAX_PROPOSAL_ITEMS}件までです。")
+    issued_on = v.text(body, "issuedOn", max_len=10)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", issued_on):
+        raise BadRequest("issuedOn は YYYY-MM-DD で指定してください。")
+    proposal = {
+        "title": v.text(body, "title", max_len=100),
+        "recipient": v.text(body, "recipient", max_len=100),
+        "author": v.text(body, "author", required=False, max_len=100) or "",
+        "issued_on": issued_on,
+        "hourly_rate": v.number(body, "hourlyRate", lo=1, hi=100000, integer=True),
+        **{k: v.text(body, k, required=False, max_len=n) or "" for k, n in TEXT_FIELDS.items()},
+        "items": [_proposal_item(it) for it in items],
+        "created_at": _now(),
+        "created_by": ctx.user.user_id,
+        "created_by_name": ctx.member.get("name") or ctx.user.email,
+    }
+    for _ in range(3):
+        latest = ctx.repo.list_proposals()
+        proposal["version"] = (latest[0]["version"] if latest else 0) + 1
+        if ctx.repo.add_proposal(proposal):
+            return _proposal_view(proposal)
+    raise Conflict("ほかの人が同時に保存しました。もう一度保存してください。")
